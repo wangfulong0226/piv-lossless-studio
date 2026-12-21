@@ -198,8 +198,10 @@ def parse_pco_tag_50495(raw: bytes | None) -> tuple[str | None, float | None, in
 
 def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
     """Strictly parse a single-page uncompressed grayscale TIFF directly from raw bytes."""
-    st = path.stat()
-    raw = path.read_bytes()
+    # Use fstat on the open handle to avoid a second O(N) filename lookup on exFAT/FAT32 directories.
+    with path.open("rb") as fh:
+        st = os.fstat(fh.fileno())
+        raw = fh.read()
     file_size = len(raw)
     if file_size < 16:
         raise ValueError(f"{path.name}: file too small ({file_size} B)")
@@ -966,14 +968,29 @@ def pack_archive(args: argparse.Namespace) -> None:
             )
         shutil.rmtree(out_dir)
 
-    subdirs = [p.name for p in src_dir.iterdir() if p.is_dir()]
+    safe_print(f"[PIV Archive] Scanning source directory: {src_dir}")
+    subdirs: list[str] = []
+    tif_names: list[str] = []
+    extra_names: list[str] = []
+    # Single-pass os.scandir() avoids O(N^2) per-file stat() linear scans on exFAT with 60k+ files.
+    with os.scandir(src_dir) as it:
+        for entry in it:
+            if entry.is_dir(follow_symlinks=True):
+                subdirs.append(entry.name)
+            elif entry.is_file(follow_symlinks=True):
+                low = entry.name.lower()
+                if low.endswith(".tif") or low.endswith(".tiff"):
+                    tif_names.append(entry.name)
+                else:
+                    extra_names.append(entry.name)
     if subdirs:
+        subdirs.sort()
         safe_print(f"  [WARN] Ignoring {len(subdirs)} subdirectory(ies) in source: {subdirs[:10]}")
 
-    all_tifs = sorted(
-        [p for p in src_dir.iterdir() if p.is_file() and p.suffix.lower() in (".tif", ".tiff")],
-        key=natural_sort_key,
-    )
+    tif_names.sort(key=lambda n: natural_sort_key(Path(n)))
+    extra_names.sort(key=lambda n: natural_sort_key(Path(n)))
+    all_tifs = [src_dir / n for n in tif_names]
+    extra_src_paths = [src_dir / n for n in extra_names]
     if not all_tifs:
         raise FileNotFoundError(f"No .tif/.tiff files found in {src_dir}")
 
@@ -1036,13 +1053,12 @@ def pack_archive(args: argparse.Namespace) -> None:
         d.mkdir(parents=True, exist_ok=True)
 
     extra_files_meta = []
-    for p in sorted(src_dir.iterdir(), key=natural_sort_key):
-        if p.is_file() and p.suffix.lower() not in (".tif", ".tiff"):
-            dst = extra_dir / p.name
-            if not (args.resume and dst.exists() and dst.stat().st_size == p.stat().st_size):
-                shutil.copy2(p, dst)
-            sha = sha256_file_streaming(dst)
-            extra_files_meta.append({"name": p.name, "size_bytes": dst.stat().st_size, "sha256": sha})
+    for p in extra_src_paths:
+        dst = extra_dir / p.name
+        if not (args.resume and dst.exists() and dst.stat().st_size == p.stat().st_size):
+            shutil.copy2(p, dst)
+        sha = sha256_file_streaming(dst)
+        extra_files_meta.append({"name": p.name, "size_bytes": dst.stat().st_size, "sha256": sha})
 
     proxy_cfg_path = parts_dir / "proxy_stretch.json"
     proxy_lo, proxy_hi = 0.0, 255.0
