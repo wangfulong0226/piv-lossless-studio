@@ -19,6 +19,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 import csv
 import gzip
 import hashlib
@@ -396,7 +398,12 @@ class PivArchiveReader:
         if int(s.get("width", -1)) != self.width or int(s.get("height", -1)) != self.height:
             raise RuntimeError(f"Resolution mismatch in {mkv_path.name}: {s}")
 
-    def verify_all(self, progress_every: int = 500, emit_progress: bool = False) -> dict[str, Any]:
+    def verify_all(
+        self,
+        progress_every: int = 500,
+        emit_progress: bool = False,
+        verify_workers: int = 4,
+    ) -> dict[str, Any]:
         """
         Comprehensive cold-storage audit:
           1. Verify 05_SHA256SUMS.txt (if present) across all archive files.
@@ -472,22 +479,22 @@ class PivArchiveReader:
             extra_checked += 1
         _emit(3, "pass", f"{extra_checked} files")
 
-        # 5. Full stream FFV1 decode + per-frame pixel SHA-256 + sample TIFF rebuild
+        # 5. Full stream FFV1 decode + pipelined per-frame pixel SHA-256 + main-thread sample TIFF rebuild
         _emit(4, "running", "", 0, self.num_frames, 0.0)
         sample_rebuild_ids = set([0, self.num_frames // 2, self.num_frames - 1])
         rebuilt_checked = 0
         verified = 0
         t_dec0 = time.perf_counter()
-        for idx, raw_b in self.iter_raw_bytes(0, self.num_frames):
-            got_sha = hashlib.sha256(raw_b).hexdigest()
-            exp_sha = rows[idx]["orig_pixel_sha256"]
+        eff_vworkers = max(1, min(16, int(verify_workers)))
+        max_inflight = max(2, eff_vworkers * 2)
+
+        def _check_pixel_sha(f_idx: int, raw_buf: bytes, exp_sha: str) -> None:
+            got_sha = hashlib.sha256(raw_buf).hexdigest()
             if got_sha != exp_sha:
-                raise RuntimeError(f"VERIFY FAILED at frame {idx}: {got_sha} != {exp_sha}")
-            if idx in sample_rebuild_ids:
-                tiff_b = self.reconstruct_tiff_bytes(idx, raw_pixel_bytes=raw_b)
-                if hashlib.sha256(tiff_b).hexdigest() != rows[idx]["orig_file_sha256"]:
-                    raise RuntimeError(f"Sample full TIFF reconstruction SHA-256 failed at frame {idx}")
-                rebuilt_checked += 1
+                raise RuntimeError(f"VERIFY FAILED at frame {f_idx}: {got_sha} != {exp_sha}")
+
+        def _report_step5() -> None:
+            nonlocal verified
             verified += 1
             if verified % max(1, progress_every) == 0 or verified == self.num_frames:
                 el = time.perf_counter() - t_dec0
@@ -498,6 +505,36 @@ class PivArchiveReader:
                     flush=True,
                 )
                 _emit(4, "running", "", verified, self.num_frames, fps_now)
+
+        pool: ThreadPoolExecutor | None = ThreadPoolExecutor(max_workers=eff_vworkers) if eff_vworkers > 1 else None
+        inflight: deque[Future[None]] = deque()
+        gen = self.iter_raw_bytes(0, self.num_frames)
+        try:
+            for idx, raw_b in gen:
+                if idx in sample_rebuild_ids:
+                    tiff_b = self.reconstruct_tiff_bytes(idx, raw_pixel_bytes=raw_b)
+                    if hashlib.sha256(tiff_b).hexdigest() != rows[idx]["orig_file_sha256"]:
+                        raise RuntimeError(f"Sample full TIFF reconstruction SHA-256 failed at frame {idx}")
+                    rebuilt_checked += 1
+                exp_sha = rows[idx]["orig_pixel_sha256"]
+                if pool is None:
+                    _check_pixel_sha(idx, raw_b, exp_sha)
+                    _report_step5()
+                else:
+                    inflight.append(pool.submit(_check_pixel_sha, idx, raw_b, exp_sha))
+                    if len(inflight) >= max_inflight:
+                        inflight.popleft().result()
+                        _report_step5()
+            while inflight:
+                inflight.popleft().result()
+                _report_step5()
+            if verified != self.num_frames:
+                raise RuntimeError(f"VERIFY FAILED: verified {verified} != expected {self.num_frames}")
+        finally:
+            gen.close()
+            if pool is not None:
+                pool.shutdown(wait=True, cancel_futures=True)
+
         _emit(4, "pass", f"{verified} frames", verified, self.num_frames, verified / max(1e-6, time.perf_counter() - t_dec0))
         _emit(5, "pass", f"{rebuilt_checked} samples")
 
@@ -599,6 +636,7 @@ def main() -> None:
     p_ver.add_argument("--archive", required=True)
     p_ver.add_argument("--progress-every", type=int, default=500)
     p_ver.add_argument("--emit-progress", action="store_true")
+    p_ver.add_argument("--verify-workers", type=int, default=4, help="Parallel pixel SHA-256 workers (1..16).")
 
     p_ext = sub.add_parser("extract", help="Extract [start, end) frames (0-based) back to byte-exact original TIFFs.")
     p_ext.add_argument("--archive", required=True)
@@ -616,7 +654,11 @@ def main() -> None:
     if args.cmd == "info":
         print(json.dumps(reader.info, indent=2, ensure_ascii=False))
     elif args.cmd == "verify":
-        res = reader.verify_all(progress_every=args.progress_every, emit_progress=args.emit_progress)
+        res = reader.verify_all(
+            progress_every=args.progress_every,
+            emit_progress=args.emit_progress,
+            verify_workers=args.verify_workers,
+        )
         print(json.dumps(res, indent=2, ensure_ascii=False))
     elif args.cmd == "extract":
         n, fn0, fn1 = reader.extract_tiffs(

@@ -16,7 +16,8 @@ Key guarantees:
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 import csv
 import datetime
 import gzip
@@ -24,6 +25,7 @@ import hashlib
 import json
 import os
 import platform
+import queue
 import re
 import shutil
 import struct
@@ -147,7 +149,7 @@ class RawTiffFrame:
     height: int
     bits_per_sample: int
     endian: str
-    pixel_bytes: bytes
+    pixel_bytes: bytes | memoryview
     pre_bytes: bytes
     post_bytes: bytes
     file_size: int
@@ -196,15 +198,11 @@ def parse_pco_tag_50495(raw: bytes | None) -> tuple[str | None, float | None, in
         return None, None, None, None
 
 
-def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
-    """Strictly parse a single-page uncompressed grayscale TIFF directly from raw bytes."""
-    # Use fstat on the open handle to avoid a second O(N) filename lookup on exFAT/FAT32 directories.
-    with path.open("rb") as fh:
-        st = os.fstat(fh.fileno())
-        raw = fh.read()
+def parse_uncompressed_tiff_bytes(raw: bytes, file_name: str, file_mtime: float) -> RawTiffFrame:
+    """Strictly parse a single-page uncompressed grayscale TIFF directly from raw bytes (zero-copy LE path)."""
     file_size = len(raw)
     if file_size < 16:
-        raise ValueError(f"{path.name}: file too small ({file_size} B)")
+        raise ValueError(f"{file_name}: file too small ({file_size} B)")
 
     byte_order = raw[0:2]
     if byte_order == b"II":
@@ -212,11 +210,11 @@ def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
     elif byte_order == b"MM":
         endian = ">"
     else:
-        raise ValueError(f"{path.name}: invalid TIFF byte order {byte_order!r}")
+        raise ValueError(f"{file_name}: invalid TIFF byte order {byte_order!r}")
 
     magic, ifd_offset = struct.unpack_from(f"{endian}HI", raw, 2)
     if magic != 42:
-        raise ValueError(f"{path.name}: unsupported TIFF magic {magic} (BigTIFF 43 not supported)")
+        raise ValueError(f"{file_name}: unsupported TIFF magic {magic} (BigTIFF 43 not supported)")
 
     num_entries = struct.unpack_from(f"{endian}H", raw, ifd_offset)[0]
     tags: dict[int, tuple[int, int, bytes]] = {}
@@ -232,24 +230,24 @@ def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
             else:
                 off = struct.unpack_from(f"{endian}I", val_or_off, 0)[0]
                 if off + total_bytes > file_size:
-                    raise ValueError(f"{path.name}: tag {tag_id} out of bounds")
+                    raise ValueError(f"{file_name}: tag {tag_id} out of bounds")
                 val_bytes = raw[off : off + total_bytes]
             tags[tag_id] = (typ, count, val_bytes)
         pos += 12
 
     next_ifd = struct.unpack_from(f"{endian}I", raw, pos)[0]
     if next_ifd != 0:
-        raise ValueError(f"{path.name}: multi-page TIFF (next_ifd={next_ifd}) not supported")
+        raise ValueError(f"{file_name}: multi-page TIFF (next_ifd={next_ifd}) not supported")
 
     def _read_ints(tag_id: int, default: list[int] | None = None) -> list[int]:
         if tag_id not in tags:
             if default is not None:
                 return default
-            raise ValueError(f"{path.name}: missing required TIFF tag {tag_id}")
+            raise ValueError(f"{file_name}: missing required TIFF tag {tag_id}")
         typ, count, vb = tags[tag_id]
         fmt_char = {1: "B", 3: "H", 4: "I"}.get(typ)
         if fmt_char is None:
-            raise ValueError(f"{path.name}: unexpected integer tag {tag_id} type {typ}")
+            raise ValueError(f"{file_name}: unexpected integer tag {tag_id} type {typ}")
         return list(struct.unpack_from(f"{endian}{count}{fmt_char}", vb, 0))
 
     width = _read_ints(256)[0]
@@ -262,45 +260,46 @@ def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
     strip_counts = _read_ints(279)
 
     if compression != 1:
-        raise ValueError(f"{path.name}: compressed TIFF (Compression={compression}) not supported; expected uncompressed (1)")
+        raise ValueError(f"{file_name}: compressed TIFF (Compression={compression}) not supported; expected uncompressed (1)")
     if samples_per_pixel != 1 or len(bps_list) != 1:
-        raise ValueError(f"{path.name}: expected single-channel grayscale, got SamplesPerPixel={samples_per_pixel}, BPS={bps_list}")
+        raise ValueError(f"{file_name}: expected single-channel grayscale, got SamplesPerPixel={samples_per_pixel}, BPS={bps_list}")
     bps = bps_list[0]
     if bps not in (8, 16):
-        raise ValueError(f"{path.name}: unsupported BitsPerSample={bps} (supported: 8, 16)")
+        raise ValueError(f"{file_name}: unsupported BitsPerSample={bps} (supported: 8, 16)")
     if sample_format != 1:
-        raise ValueError(f"{path.name}: unsupported SampleFormat={sample_format} (expected unsigned int = 1)")
+        raise ValueError(f"{file_name}: unsupported SampleFormat={sample_format} (expected unsigned int = 1)")
     if len(strip_offsets) != len(strip_counts) or not strip_offsets:
-        raise ValueError(f"{path.name}: invalid strip table")
+        raise ValueError(f"{file_name}: invalid strip table")
 
     expected_pixel_bytes = width * height * (bps // 8)
     if sum(strip_counts) != expected_pixel_bytes:
-        raise ValueError(f"{path.name}: strip byte count sum {sum(strip_counts)} != expected {expected_pixel_bytes}")
+        raise ValueError(f"{file_name}: strip byte count sum {sum(strip_counts)} != expected {expected_pixel_bytes}")
 
     first_off = strip_offsets[0]
     cursor = first_off
     for off, cnt in zip(strip_offsets, strip_counts):
         if off != cursor:
-            raise ValueError(f"{path.name}: non-contiguous TIFF strips (expected offset {cursor}, got {off})")
+            raise ValueError(f"{file_name}: non-contiguous TIFF strips (expected offset {cursor}, got {off})")
         cursor += cnt
     last_end = cursor
     if last_end > file_size:
-        raise ValueError(f"{path.name}: pixel strips exceed file size")
-
-    pre_bytes = raw[:first_off]
-    raw_pixel_block = raw[first_off:last_end]
-    post_bytes = raw[last_end:]
-
-    if bps == 16 and endian == ">":
-        pixel_bytes = np.frombuffer(raw_pixel_block, dtype=">u2").astype("<u2").tobytes()
-    else:
-        pixel_bytes = raw_pixel_block
+        raise ValueError(f"{file_name}: pixel strips exceed file size")
 
     file_sha256 = hashlib.sha256(raw).hexdigest()
-    pixel_sha256 = hashlib.sha256(pixel_bytes).hexdigest()
+    pre_bytes = raw[:first_off]
+    post_bytes = raw[last_end:]
 
     pco_raw = tags[50495][2] if 50495 in tags else None
     ts_iso, ts_epoch, bcd_frame, temp_raw = parse_pco_tag_50495(pco_raw)
+
+    if bps == 16 and endian == ">":
+        pixel_bytes: bytes | memoryview = np.frombuffer(memoryview(raw)[first_off:last_end], dtype=">u2").astype("<u2").tobytes()
+        del raw
+    else:
+        # Zero-copy memoryview eliminates 13.1 MiB per-frame RAM duplication on little-endian TIFFs
+        pixel_bytes = memoryview(raw)[first_off:last_end]
+
+    pixel_sha256 = hashlib.sha256(pixel_bytes).hexdigest()
 
     return RawTiffFrame(
         width=width,
@@ -311,7 +310,7 @@ def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
         pre_bytes=pre_bytes,
         post_bytes=post_bytes,
         file_size=file_size,
-        file_mtime=st.st_mtime,
+        file_mtime=file_mtime,
         file_sha256=file_sha256,
         pixel_sha256=pixel_sha256,
         pco_tag_raw=pco_raw,
@@ -320,6 +319,15 @@ def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
         pco_bcd_frame=bcd_frame,
         pco_temp_raw=temp_raw,
     )
+
+
+def parse_uncompressed_tiff(path: Path) -> RawTiffFrame:
+    """Strictly parse a single-page uncompressed grayscale TIFF directly from raw bytes."""
+    # Use fstat on the open handle to avoid a second O(N) filename lookup on exFAT/FAT32 directories.
+    with path.open("rb") as fh:
+        st = os.fstat(fh.fileno())
+        raw = fh.read()
+    return parse_uncompressed_tiff_bytes(raw, path.name, st.st_mtime)
 
 
 class HeaderPatchStore:
@@ -505,6 +513,12 @@ def estimate_true_fps(tif_paths: list[Path], first_frame: RawTiffFrame | None = 
     return 10.0, "fallback_default_10fps"
 
 
+def _verify_frame_sha256(idx: int, buf: bytes, exp_sha: str, mkv_name: str) -> None:
+    got_sha = hashlib.sha256(buf).hexdigest()
+    if got_sha != exp_sha:
+        raise RuntimeError(f"Pixel SHA-256 mismatch in {mkv_name} frame {idx}: {got_sha} != {exp_sha}")
+
+
 def verify_chunk_bit_exact(
     mkv_path: Path,
     expected_hashes: list[str],
@@ -519,6 +533,7 @@ def verify_chunk_bit_exact(
     chunk_index: int = 0,
     num_chunks: int = 1,
     ffmpeg_threads: int = 0,
+    verify_workers: int = 4,
 ) -> dict[str, Any]:
     stream_info = probe_video_stream(mkv_path)
     if stream_info.get("codec_name") != "ffv1":
@@ -531,6 +546,9 @@ def verify_chunk_bit_exact(
     frame_bytes = width * height * bytes_per_pixel
     total = len(expected_hashes)
     g_total = global_total if global_total > 0 else total
+    eff_vworkers = max(1, min(16, int(verify_workers)))
+    max_inflight = max(2, eff_vworkers * 2)
+
     cmd = ["ffmpeg", "-v", "error", "-err_detect", "+crccheck+explode"]
     if ffmpeg_threads > 0:
         cmd.extend(["-threads", str(ffmpeg_threads)])
@@ -546,6 +564,34 @@ def verify_chunk_bit_exact(
     drainer = StderrDrainer(proc.stderr)
 
     decoded = 0
+
+    def _report_verified() -> None:
+        nonlocal decoded
+        decoded += 1
+        if decoded % max(1, progress_every) == 0 or decoded == total:
+            elapsed = time.perf_counter() - t0
+            fps_now = decoded / elapsed if elapsed > 0 else 0.0
+            g_verified = global_done_offset + decoded
+            chunk_eta = (total - decoded) / fps_now if fps_now > 0 else 0.0
+            global_eta = (g_total - g_verified) / fps_now if fps_now > 0 else 0.0
+            safe_print(
+                f"    Verified {decoded}/{total} frames ({decoded/total*100:.1f}%) | "
+                f"{fps_now:.1f} fps | ETA {chunk_eta:.0f}s"
+            )
+            emit_progress(emit_prog, {
+                "phase": "verifying",
+                "chunk_index": chunk_index,
+                "num_chunks": num_chunks,
+                "chunk_done": decoded,
+                "chunk_total": total,
+                "done": g_verified,
+                "total": g_total,
+                "fps": round(fps_now, 2),
+                "eta_sec": round(global_eta, 1),
+            })
+
+    pool: ThreadPoolExecutor | None = ThreadPoolExecutor(max_workers=eff_vworkers) if eff_vworkers > 1 else None
+    inflight: deque[Future[None]] = deque()
     try:
         for idx, exp_sha in enumerate(expected_hashes):
             buf = proc.stdout.read(frame_bytes)
@@ -553,36 +599,31 @@ def verify_chunk_bit_exact(
                 raise RuntimeError(
                     f"Truncated decode in {mkv_path.name} at frame {idx}: got {len(buf)}/{frame_bytes} bytes"
                 )
-            got_sha = hashlib.sha256(buf).hexdigest()
-            if got_sha != exp_sha:
-                raise RuntimeError(f"Pixel SHA-256 mismatch in {mkv_path.name} frame {idx}: {got_sha} != {exp_sha}")
-            decoded += 1
-            if decoded % max(1, progress_every) == 0 or decoded == total:
-                elapsed = time.perf_counter() - t0
-                fps_now = decoded / elapsed if elapsed > 0 else 0.0
-                g_verified = global_done_offset + decoded
-                chunk_eta = (total - decoded) / fps_now if fps_now > 0 else 0.0
-                global_eta = (g_total - g_verified) / fps_now if fps_now > 0 else 0.0
-                safe_print(
-                    f"    Verified {decoded}/{total} frames ({decoded/total*100:.1f}%) | "
-                    f"{fps_now:.1f} fps | ETA {chunk_eta:.0f}s"
-                )
-                emit_progress(emit_prog, {
-                    "phase": "verifying",
-                    "chunk_index": chunk_index,
-                    "num_chunks": num_chunks,
-                    "chunk_done": decoded,
-                    "chunk_total": total,
-                    "done": g_verified,
-                    "total": g_total,
-                    "fps": round(fps_now, 2),
-                    "eta_sec": round(global_eta, 1),
-                })
+            if pool is None:
+                _verify_frame_sha256(idx, buf, exp_sha, mkv_path.name)
+                _report_verified()
+            else:
+                inflight.append(pool.submit(_verify_frame_sha256, idx, buf, exp_sha, mkv_path.name))
+                if len(inflight) >= max_inflight:
+                    inflight.popleft().result()
+                    _report_verified()
 
+        # Check strict EOF immediately after reading all frames so FFmpeg finishes cleanly
         extra = proc.stdout.read(1)
         if extra:
-            raise RuntimeError(f"Extra trailing frame data detected in {mkv_path.name} after {decoded} frames!")
+            raise RuntimeError(f"Extra trailing frame data detected in {mkv_path.name} after {total} frames!")
+
+        # Drain all remaining in-flight hashes strictly in frame order
+        while inflight:
+            inflight.popleft().result()
+            _report_verified()
+
+        if decoded != total:
+            raise RuntimeError(f"Verification count mismatch in {mkv_path.name}: {decoded} != {total}")
     except BaseException:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
+            pool = None
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -591,6 +632,8 @@ def verify_chunk_bit_exact(
                 proc.kill()
         raise
     finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
         try:
             proc.stdout.close()
         except OSError:
@@ -778,6 +821,61 @@ def write_sha256sums(out_dir: Path, emit_prog: bool = False) -> tuple[Path, floa
     return sums_path, sha_dt
 
 
+@dataclass
+class _PreparedFrame:
+    frame: RawTiffFrame
+    f_min: int
+    f_max: int
+    proxy_arr: np.ndarray | None
+
+
+def _prepare_frame_worker(
+    raw: bytes,
+    file_name: str,
+    file_mtime: float,
+    width: int,
+    height: int,
+    bps: int,
+    pix_fmt: str,
+    pixel_dtype: str,
+    proxy_lut: np.ndarray | None,
+    abort_event: threading.Event,
+) -> _PreparedFrame:
+    if abort_event.is_set():
+        raise RuntimeError("Aborted")
+    frame = parse_uncompressed_tiff_bytes(raw, file_name, file_mtime)
+    if frame.width != width or frame.height != height or frame.bits_per_sample != bps:
+        raise ValueError(
+            f"Geometry/BPS mismatch at {file_name}: "
+            f"{frame.width}x{frame.height} {frame.bits_per_sample}-bit != {width}x{height} {bps}-bit"
+        )
+    if abort_event.is_set():
+        raise RuntimeError("Aborted")
+    arr = np.frombuffer(frame.pixel_bytes, dtype=pixel_dtype)
+    f_min = int(arr.min())
+    f_max = int(arr.max())
+    if pix_fmt == "gray12le" and f_max > 4095:
+        raise ValueError(
+            f"Bit-depth overflow at {file_name}: max pixel {f_max} > 4095! "
+            f"Refusing silent truncation; re-run with --pix-fmt gray16le."
+        )
+    proxy_arr: np.ndarray | None = None
+    if proxy_lut is not None:
+        if abort_event.is_set():
+            raise RuntimeError("Aborted")
+        # proxy_lut[arr] already returns a C-contiguous uint8 ndarray; pass directly without .tobytes()
+        proxy_arr = proxy_lut[arr]
+    return _PreparedFrame(frame=frame, f_min=f_min, f_max=f_max, proxy_arr=proxy_arr)
+
+
+def _drain_queue_nowait(q: queue.Queue[Any]) -> None:
+    while True:
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            break
+
+
 def _encode_segment_to_files(
     *,
     seg_label: str,
@@ -793,6 +891,7 @@ def _encode_segment_to_files(
     slices: int,
     ffv1_threads: int,
     proxy_threads: int,
+    prep_workers: int,
     mkv_out_tmp: Path,
     header_out_path: Path,
     csv_out_path: Path,
@@ -807,6 +906,8 @@ def _encode_segment_to_files(
     on_frame_done: Any,
 ) -> dict[str, Any]:
     pixel_dtype = "<u2" if bps == 16 else "u1"
+    eff_prep = max(1, min(16, int(prep_workers)))
+    max_inflight = max(2, eff_prep + 2)
     csv_tmp = csv_out_path.with_suffix(csv_out_path.suffix + ".tmp")
     proxy_tmp = proxy_out_path.with_suffix(".tmp.mp4") if proxy_out_path is not None else None
     for stale in (mkv_out_tmp, csv_tmp, *([proxy_tmp] if proxy_tmp else [])):
@@ -817,6 +918,13 @@ def _encode_segment_to_files(
     proxy_proc: subprocess.Popen[bytes] | None = None
     proxy_drainer: StderrDrainer | None = None
     header_store: HeaderPatchStore | None = None
+    raw_q: queue.Queue[tuple[int, Path, bytes, float] | None] = queue.Queue(maxsize=3)
+    proxy_q: queue.Queue[np.ndarray | None] | None = None
+    reader_thread: threading.Thread | None = None
+    proxy_thread: threading.Thread | None = None
+    prep_pool: ThreadPoolExecutor | None = None
+    reader_exc: list[BaseException] = []
+    proxy_write_exc: list[BaseException] = []
 
     try:
         ffv1_cmd = [
@@ -848,42 +956,158 @@ def _encode_segment_to_files(
             proxy_cmd.extend(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(proxy_tmp)])
             proxy_proc, proxy_drainer = start_ffmpeg_encoder(proxy_cmd, logs_dir / f"{seg_label}_proxy.log")
 
+            proxy_q = queue.Queue(maxsize=3)
+            _pq = proxy_q
+            _pproc = proxy_proc
+
+            def _proxy_writer_loop() -> None:
+                try:
+                    assert _pproc.stdin is not None
+                    while True:
+                        try:
+                            item = _pq.get(timeout=0.15)
+                        except queue.Empty:
+                            if abort_event.is_set():
+                                return
+                            continue
+                        if item is None:
+                            return
+                        if abort_event.is_set():
+                            return
+                        _pproc.stdin.write(memoryview(item))
+                except BaseException as exc:
+                    if not abort_event.is_set():
+                        proxy_write_exc.append(exc)
+                        abort_event.set()
+
+            proxy_thread = threading.Thread(target=_proxy_writer_loop, name=f"proxy_w_{seg_label}", daemon=True)
+            proxy_thread.start()
+
+        # Stage 1: Dedicated sequential reader thread (100% sequential I/O on HDD/exFAT/SSD)
+        def _reader_loop() -> None:
+            try:
+                for idx_r, tif_p in enumerate(seg_paths):
+                    if abort_event.is_set():
+                        return
+                    with tif_p.open("rb") as fh:
+                        st = os.fstat(fh.fileno())
+                        raw = fh.read()
+                    payload = (idx_r, tif_p, raw, st.st_mtime)
+                    while not abort_event.is_set():
+                        try:
+                            raw_q.put(payload, timeout=0.15)
+                            break
+                        except queue.Full:
+                            continue
+                while not abort_event.is_set():
+                    try:
+                        raw_q.put(None, timeout=0.15)
+                        break
+                    except queue.Full:
+                        continue
+            except BaseException as exc:
+                reader_exc.append(exc)
+                abort_event.set()
+
+        reader_thread = threading.Thread(target=_reader_loop, name=f"reader_{seg_label}", daemon=True)
+        reader_thread.start()
+
+        # Stage 2: Bounded CPU prep pool (GIL-releasing dual SHA-256 + TIFF parse + min/max + LUT)
+        prep_pool = ThreadPoolExecutor(max_workers=eff_prep)
+        inflight: deque[tuple[int, Path, Future[_PreparedFrame]]] = deque()
+        reader_eof = False
+
         pixel_hashes: list[str] = []
         src_bytes = 0
         s_min, s_max = 65535, 0
 
+        # Stage 3: Main strictly in-order consumer
         with gzip.open(csv_tmp, "wt", newline="", encoding="utf-8") as csv_fh:
             writer = csv.writer(csv_fh)
-            for i, tif_p in enumerate(seg_paths):
+            assert enc_proc.stdin is not None
+            while not reader_eof or inflight:
+                if reader_exc:
+                    raise reader_exc[0]
+                if proxy_write_exc:
+                    raise proxy_write_exc[0]
                 if abort_event.is_set():
                     raise RuntimeError(f"Aborted during {seg_label}")
-                g_idx = global_start + i
-                frame = parse_uncompressed_tiff(tif_p)
-                if frame.width != width or frame.height != height or frame.bits_per_sample != bps:
-                    raise ValueError(
-                        f"Geometry/BPS mismatch at {tif_p.name}: "
-                        f"{frame.width}x{frame.height} {frame.bits_per_sample}-bit != {width}x{height} {bps}-bit"
+
+                # Non-stalling refill: block only when inflight is empty; otherwise drain ready reads non-blockingly
+                while not reader_eof and len(inflight) < max_inflight:
+                    if inflight:
+                        try:
+                            raw_item = raw_q.get_nowait()
+                        except queue.Empty:
+                            break
+                    else:
+                        raw_item = None
+                        got_item = False
+                        while not got_item:
+                            if reader_exc:
+                                raise reader_exc[0]
+                            if proxy_write_exc:
+                                raise proxy_write_exc[0]
+                            if abort_event.is_set():
+                                raise RuntimeError(f"Aborted during {seg_label}")
+                            try:
+                                raw_item = raw_q.get(timeout=0.15)
+                                got_item = True
+                            except queue.Empty:
+                                continue
+                    if raw_item is None:
+                        reader_eof = True
+                        break
+                    idx_f, tif_p, raw_buf, f_mtime = raw_item
+                    fut = prep_pool.submit(
+                        _prepare_frame_worker,
+                        raw_buf,
+                        tif_p.name,
+                        f_mtime,
+                        width,
+                        height,
+                        bps,
+                        pix_fmt,
+                        pixel_dtype,
+                        proxy_lut if proxy_proc is not None else None,
+                        abort_event,
                     )
+                    inflight.append((idx_f, tif_p, fut))
+
+                if not inflight:
+                    continue
+
+                i, tif_p, fut = inflight.popleft()
+                prep = fut.result()
+                if reader_exc:
+                    raise reader_exc[0]
+                if proxy_write_exc:
+                    raise proxy_write_exc[0]
+                if abort_event.is_set():
+                    raise RuntimeError(f"Aborted during {seg_label}")
+
+                g_idx = global_start + i
+                frame = prep.frame
                 if header_store is None:
                     header_store = HeaderPatchStore(header_out_path, frame.pre_bytes, frame.post_bytes)
 
-                arr = np.frombuffer(frame.pixel_bytes, dtype=pixel_dtype)
-                f_min = int(arr.min())
-                f_max = int(arr.max())
-                if f_min < s_min:
-                    s_min = f_min
-                if f_max > s_max:
-                    s_max = f_max
-                if pix_fmt == "gray12le" and f_max > 4095:
-                    raise ValueError(
-                        f"Bit-depth overflow at {tif_p.name}: max pixel {f_max} > 4095! "
-                        f"Refusing silent truncation; re-run with --pix-fmt gray16le."
-                    )
+                if prep.f_min < s_min:
+                    s_min = prep.f_min
+                if prep.f_max > s_max:
+                    s_max = prep.f_max
 
-                assert enc_proc.stdin is not None
                 enc_proc.stdin.write(frame.pixel_bytes)
-                if proxy_proc is not None and proxy_proc.stdin is not None and proxy_lut is not None:
-                    proxy_proc.stdin.write(proxy_lut[arr].tobytes())
+                if proxy_q is not None and prep.proxy_arr is not None:
+                    while True:
+                        if proxy_write_exc:
+                            raise proxy_write_exc[0]
+                        if abort_event.is_set():
+                            raise RuntimeError(f"Aborted during {seg_label}")
+                        try:
+                            proxy_q.put(prep.proxy_arr, timeout=0.15)
+                            break
+                        except queue.Full:
+                            continue
 
                 header_store.add_frame(frame.pre_bytes, frame.post_bytes)
                 pixel_hashes.append(frame.pixel_sha256)
@@ -898,6 +1122,31 @@ def _encode_segment_to_files(
                     frame.file_sha256, frame.pixel_sha256,
                 ])
                 on_frame_done()
+
+        # Normal teardown: join reader -> shutdown prep pool -> flush proxy writer -> finalize encoders
+        reader_thread.join(timeout=5)
+        reader_thread = None
+        if reader_exc:
+            raise reader_exc[0]
+
+        prep_pool.shutdown(wait=True)
+        prep_pool = None
+
+        if proxy_q is not None and proxy_thread is not None:
+            while True:
+                if proxy_write_exc:
+                    raise proxy_write_exc[0]
+                if abort_event.is_set():
+                    raise RuntimeError(f"Aborted during {seg_label}")
+                try:
+                    proxy_q.put(None, timeout=0.15)
+                    break
+                except queue.Full:
+                    continue
+            proxy_thread.join()
+            proxy_thread = None
+            if proxy_write_exc:
+                raise proxy_write_exc[0]
 
         assert enc_drainer is not None
         finish_ffmpeg_encoder(enc_proc, enc_drainer, f"{seg_label} master")
@@ -921,16 +1170,43 @@ def _encode_segment_to_files(
         }
     except BaseException as exc:
         abort_event.set()
+        # Deadlock-proof abort order:
+        # 1. Terminate FFmpeg child processes FIRST to unblock any stuck stdin.write() in proxy_writer
+        for p_live in (enc_proc, proxy_proc):
+            if p_live is not None and p_live.poll() is None:
+                try:
+                    p_live.terminate()
+                except OSError:
+                    pass
+        # 2. Drain bounded queues and join worker threads + cancel unstarted futures
+        _drain_queue_nowait(raw_q)
+        if proxy_q is not None:
+            _drain_queue_nowait(proxy_q)
+        if reader_thread is not None:
+            reader_thread.join(timeout=5)
+        if proxy_thread is not None:
+            proxy_thread.join(timeout=5)
+        if prep_pool is not None:
+            prep_pool.shutdown(wait=True, cancel_futures=True)
+        # 3. Close pipes, reap processes, and collect stderr logs
         enc_err = abort_ffmpeg_encoder(enc_proc, enc_drainer)
         proxy_err = abort_ffmpeg_encoder(proxy_proc, proxy_drainer)
         if header_store is not None:
             header_store.abort()
         for tmp_f in (mkv_out_tmp, csv_tmp, *([proxy_tmp] if proxy_tmp else [])):
             tmp_f.unlink(missing_ok=True)
-        if isinstance(exc, OSError) and (enc_err or proxy_err):
+        root_exc = exc
+        if isinstance(exc, RuntimeError) and str(exc).startswith("Aborted"):
+            if reader_exc:
+                root_exc = reader_exc[0]
+            elif proxy_write_exc:
+                root_exc = proxy_write_exc[0]
+        if isinstance(root_exc, OSError) and (enc_err or proxy_err):
             raise RuntimeError(
-                f"FFmpeg pipe error in {seg_label} ({exc}). Master stderr: {enc_err!r} | Proxy stderr: {proxy_err!r}"
-            ) from exc
+                f"FFmpeg pipe error in {seg_label} ({root_exc}). Master stderr: {enc_err!r} | Proxy stderr: {proxy_err!r}"
+            ) from root_exc
+        if root_exc is not exc:
+            raise root_exc from exc
         raise
 
 
@@ -1075,6 +1351,13 @@ def pack_archive(args: argparse.Namespace) -> None:
 
     cpu_count = os.cpu_count() or 8
     global_ffmpeg_threads = max(0, int(args.ffmpeg_threads))
+    cli_prep_workers = int(getattr(args, "prep_workers", 0))
+    cli_verify_workers = int(getattr(args, "verify_workers", 0))
+    verify_workers = (
+        max(1, min(16, cli_verify_workers))
+        if cli_verify_workers > 0
+        else (4 if global_ffmpeg_threads == 0 else max(2, min(4, global_ffmpeg_threads // 2)))
+    )
 
     safe_print(
         f"[PIV Archive] Source: {src_dir}\n"
@@ -1082,7 +1365,8 @@ def pack_archive(args: argparse.Namespace) -> None:
         f"  Geometry: {width}x{height} {bps}-bit -> master FFV1 pix_fmt={pix_fmt}, slices={args.slices}, slicecrc=1\n"
         f"  True FPS: {fps:.4f} Hz (source: {fps_source})\n"
         f"  Layout: {num_chunks} master chunk(s) (chunk_frames={chunk_frames}, intra_workers={intra_workers}, "
-        f"ffmpeg_threads={global_ffmpeg_threads}, resume={args.resume}) | Proxy MP4: {'ON' if not args.no_proxy else 'OFF'}"
+        f"ffmpeg_threads={global_ffmpeg_threads}, verify_workers={verify_workers}, resume={args.resume}) | "
+        f"Proxy MP4: {'ON' if not args.no_proxy else 'OFF'}"
     )
 
     t_all0 = t_wall0
@@ -1141,12 +1425,22 @@ def pack_archive(args: argparse.Namespace) -> None:
         mkv_tmp.unlink(missing_ok=True)
         t_c0 = time.perf_counter()
         eff_workers = min(intra_workers, max(1, c_len // 2)) if intra_workers > 1 else 1
+        if cli_prep_workers > 0:
+            prep_workers_per_seg = max(1, min(16, cli_prep_workers))
+        elif eff_workers == 1 and global_ffmpeg_threads == 0:
+            prep_workers_per_seg = 4
+        elif global_ffmpeg_threads > 0:
+            prep_workers_per_seg = max(1, min(2, max(1, global_ffmpeg_threads // 2)))
+        else:
+            prep_workers_per_seg = 2
+
         if global_ffmpeg_threads > 0:
             ffv1_threads_per_seg = max(1, global_ffmpeg_threads)
             proxy_threads_per_seg = min(2, max(1, global_ffmpeg_threads))
         elif eff_workers == 1:
-            ffv1_threads_per_seg = 0
-            proxy_threads_per_seg = 0
+            # Explicit caps avoid x264 auto-spawning ~66 threads on 44-core hosts and match slices cleanly
+            ffv1_threads_per_seg = min(16, max(4, cpu_count - prep_workers_per_seg - 4))
+            proxy_threads_per_seg = 4
         else:
             ffv1_threads_per_seg = max(2, cpu_count // eff_workers)
             proxy_threads_per_seg = 2
@@ -1198,6 +1492,7 @@ def pack_archive(args: argparse.Namespace) -> None:
                 slices=args.slices,
                 ffv1_threads=ffv1_threads_per_seg,
                 proxy_threads=proxy_threads_per_seg,
+                prep_workers=prep_workers_per_seg,
                 mkv_out_tmp=mkv_tmp,
                 header_out_path=part_header_path,
                 csv_out_path=part_csv_path,
@@ -1255,6 +1550,7 @@ def pack_archive(args: argparse.Namespace) -> None:
                             slices=args.slices,
                             ffv1_threads=ffv1_threads_per_seg,
                             proxy_threads=proxy_threads_per_seg,
+                            prep_workers=prep_workers_per_seg,
                             mkv_out_tmp=seg_mkv_paths[k],
                             header_out_path=seg_hdr_paths[k],
                             csv_out_path=seg_csv_paths[k],
@@ -1335,6 +1631,7 @@ def pack_archive(args: argparse.Namespace) -> None:
                 chunk_index=c_idx,
                 num_chunks=num_chunks,
                 ffmpeg_threads=global_ffmpeg_threads,
+                verify_workers=verify_workers,
             )
             os.replace(mkv_tmp, mkv_path)
         except BaseException:
@@ -1573,6 +1870,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--intra-workers", type=int, default=1)
     p.add_argument("--ffmpeg-threads", type=int, default=0,
                    help="Explicit FFmpeg thread cap per worker pipeline (0 = auto).")
+    p.add_argument("--prep-workers", type=int, default=0,
+                   help="Parallel CPU preprocessing threads per segment for SHA-256/LUT (0 = auto, 1..16).")
+    p.add_argument("--verify-workers", type=int, default=0,
+                   help="Parallel SHA-256 verification threads during decode verify (0 = auto, 1..16).")
     p.add_argument("--resume", action="store_true")
     p.add_argument("--overwrite", action="store_true")
     p.add_argument("--skip-space-check", action="store_true")
