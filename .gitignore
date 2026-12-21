@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local optional portable FFmpeg binaries
+bin/
+
+# PIV archives & experimental data (never commit raw or archived experimental imagery)
+*.piv_archive/
+*.tif
+*.tiff
+*.tif.rec
+*.mkv
+*.mp4
+*.7z
+*.zip
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

@@ -1,0 +1,2141 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PIV Lossless Studio — 精密无损归档与帧提取工作台</title>
+<style>
+  :root {
+    --font-ui: "Inter", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Consolas", "SFMono-Regular", monospace;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --transition-fast: 150ms cubic-bezier(0.22, 1, 0.36, 1);
+    --transition-med: 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  [data-theme="dark"] {
+    --bg-canvas: #0A0D12;
+    --bg-surface: #12161F;
+    --bg-elevated: #181E2A;
+    --bg-subtle: #0F131B;
+    --bg-hover: #1E2534;
+    --bg-input: #0D1118;
+    --border-hairline: #232B3B;
+    --border-strong: #323E54;
+    --border-inner-glow: rgba(255, 255, 255, 0.045);
+
+    --text-primary: #ECEFF4;
+    --text-secondary: #93A0B4;
+    --text-muted: #5F6C82;
+    --text-unit: rgba(147, 160, 180, 0.58);
+
+    --accent-laser: #10B981;
+    --accent-laser-soft: rgba(16, 185, 129, 0.13);
+    --accent-laser-border: rgba(16, 185, 129, 0.34);
+    --accent-optical: #38BDF8;
+    --accent-optical-soft: rgba(56, 189, 248, 0.13);
+    --accent-optical-border: rgba(56, 189, 248, 0.34);
+    --accent-amber: #F59E0B;
+    --accent-amber-soft: rgba(245, 158, 11, 0.12);
+    --accent-amber-border: rgba(245, 158, 11, 0.35);
+    --accent-rose: #F43F5E;
+    --accent-rose-soft: rgba(244, 63, 94, 0.12);
+
+    --btn-primary-bg: #10B981;
+    --btn-primary-hover: #0EA472;
+    --btn-primary-text: #04150F;
+    --telemetry-bg: rgba(13, 17, 24, 0.94);
+    --shadow-elev: 0 8px 28px rgba(0, 0, 0, 0.38);
+  }
+
+  [data-theme="light"] {
+    --bg-canvas: #F5F7FA;
+    --bg-surface: #FFFFFF;
+    --bg-elevated: #F8FAFC;
+    --bg-subtle: #F0F3F7;
+    --bg-hover: #EDF2F7;
+    --bg-input: #FFFFFF;
+    --border-hairline: #DFE5EE;
+    --border-strong: #C5D0DF;
+    --border-inner-glow: rgba(255, 255, 255, 0.85);
+
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #8492A6;
+    --text-unit: rgba(71, 85, 105, 0.62);
+
+    --accent-laser: #059669;
+    --accent-laser-soft: rgba(5, 150, 105, 0.10);
+    --accent-laser-border: rgba(5, 150, 105, 0.30);
+    --accent-optical: #0284C7;
+    --accent-optical-soft: rgba(2, 132, 199, 0.10);
+    --accent-optical-border: rgba(2, 132, 199, 0.28);
+    --accent-amber: #D97706;
+    --accent-amber-soft: rgba(217, 119, 6, 0.10);
+    --accent-amber-border: rgba(217, 119, 6, 0.32);
+    --accent-rose: #E11D48;
+    --accent-rose-soft: rgba(225, 29, 72, 0.10);
+
+    --btn-primary-bg: #059669;
+    --btn-primary-hover: #047857;
+    --btn-primary-text: #FFFFFF;
+    --telemetry-bg: rgba(255, 255, 255, 0.95);
+    --shadow-elev: 0 6px 24px rgba(15, 23, 42, 0.08);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .unit { font-size: 0.78em; color: var(--text-unit); font-weight: 500; margin-left: 2px; }
+
+  .app-shell {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 18px 24px 116px;
+    gap: 16px;
+  }
+
+  .brand-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 4px; }
+  .brand-left { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline);
+    display: grid; place-items: center; box-shadow: inset 0 1px 0 var(--border-inner-glow);
+  }
+  .brand-mark::after {
+    content: ""; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent-laser); box-shadow: 0 0 0 3px var(--accent-laser-soft);
+  }
+  .brand-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; }
+  .brand-sub { font-size: 11.5px; color: var(--text-muted); letter-spacing: 0.02em; }
+  .brand-right { display: flex; align-items: center; gap: 10px; }
+
+  .badge-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid var(--border-hairline); background: var(--bg-surface); color: var(--text-secondary);
+  }
+  .badge-pill.laser { color: var(--accent-laser); background: var(--accent-laser-soft); border-color: var(--accent-laser-border); }
+  .badge-pill.optical { color: var(--accent-optical); background: var(--accent-optical-soft); border-color: var(--accent-optical-border); }
+  .badge-pill.amber { color: var(--accent-amber); background: var(--accent-amber-soft); border-color: var(--accent-amber-border); }
+  .badge-pill.rose { color: var(--accent-rose); background: var(--accent-rose-soft); border-color: rgba(244, 63, 94, 0.35); }
+
+  .icon-btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 32px; padding: 0 11px; border-radius: var(--radius-sm);
+    border: 1px solid var(--border-hairline); background: var(--bg-surface);
+    color: var(--text-secondary); font-family: var(--font-ui); font-size: 12px; font-weight: 500;
+    cursor: pointer; transition: all var(--transition-fast);
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-strong); }
+  .icon-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+  /* Top Dual Instrument Cards */
+  .module-switcher { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .module-card {
+    position: relative; display: flex; align-items: center; justify-content: space-between;
+    gap: 14px; height: 68px; padding: 0 18px; border-radius: var(--radius-md);
+    border: 1px solid var(--border-hairline); background: var(--bg-surface);
+    color: var(--text-secondary); cursor: pointer; text-align: left; overflow: hidden;
+    transition: all var(--transition-med); box-shadow: inset 0 1px 0 var(--border-inner-glow);
+  }
+  .module-card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: transparent; transition: background var(--transition-med); }
+  .module-card:hover { background: var(--bg-elevated); border-color: var(--border-strong); }
+  .module-card.active { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--text-primary); }
+  .module-card.active[data-module="pack"]::before { background: var(--accent-laser); }
+  .module-card.active[data-module="extract"]::before { background: var(--accent-optical); }
+  .module-card-main { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  .module-icon {
+    width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--border-hairline);
+    background: var(--bg-subtle); display: grid; place-items: center; color: var(--text-secondary); flex-shrink: 0;
+  }
+  .module-card.active[data-module="pack"] .module-icon { color: var(--accent-laser); border-color: var(--accent-laser-border); background: var(--accent-laser-soft); }
+  .module-card.active[data-module="extract"] .module-icon { color: var(--accent-optical); border-color: var(--accent-optical-border); background: var(--accent-optical-soft); }
+  .module-label-group { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .module-title { font-size: 14px; font-weight: 650; color: var(--text-primary); display: flex; align-items: center; gap: 8px; }
+  .module-index { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+  .module-desc { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .module-telemetry { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex-shrink: 0; }
+
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); display: inline-block; }
+  .live-dot.running { background: var(--accent-laser); animation: pulse-laser 1.6s ease-in-out infinite; }
+  @keyframes pulse-laser {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+    50% { box-shadow: 0 0 0 5px rgba(16, 185, 129, 0); }
+  }
+
+  .module-view { display: none; flex-direction: column; gap: 14px; }
+  .module-view.active { display: flex; }
+  .card { background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); box-shadow: inset 0 1px 0 var(--border-inner-glow); }
+
+  /* Destination Root Bar */
+  .dest-root-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; }
+  .dest-root-left { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+  .field-kicker { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; display: flex; align-items: center; gap: 6px; }
+
+  .path-input-wrap {
+    flex: 1; display: flex; align-items: center; gap: 6px;
+    background: var(--bg-input); border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-sm); padding: 0 6px 0 10px; height: 34px;
+    transition: border-color var(--transition-fast);
+  }
+  .path-input-wrap:focus-within { border-color: var(--accent-optical); }
+  .path-input { flex: 1; border: none; background: transparent; color: var(--text-primary); font-family: var(--font-mono); font-size: 12.5px; outline: none; min-width: 0; }
+  .btn-browse {
+    height: 24px; padding: 0 9px; border-radius: 4px; border: 1px solid var(--border-hairline);
+    background: var(--bg-elevated); color: var(--text-secondary); font-size: 11.5px;
+    font-family: var(--font-ui); cursor: pointer; white-space: nowrap; transition: all var(--transition-fast);
+  }
+  .btn-browse:hover { color: var(--text-primary); border-color: var(--border-strong); background: var(--bg-hover); }
+  .suffix-chip { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; }
+  .suffix-select { height: 30px; padding: 0 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline); background: var(--bg-input); color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; outline: none; cursor: pointer; }
+
+  /* Queue */
+  .queue-section { display: flex; flex-direction: column; gap: 10px; }
+  .queue-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px; }
+  .queue-toolbar-left { display: flex; align-items: center; gap: 10px; }
+  .section-title { font-size: 12.5px; font-weight: 650; color: var(--text-secondary); letter-spacing: 0.02em; text-transform: uppercase; }
+  .queue-list { display: flex; flex-direction: column; gap: 10px; }
+
+  .task-row {
+    position: relative; background: var(--bg-surface); border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md); padding: 12px 16px; display: flex; flex-direction: column; gap: 10px;
+    transition: all var(--transition-fast); box-shadow: inset 0 1px 0 var(--border-inner-glow);
+  }
+  .task-row:hover { border-color: var(--border-strong); }
+  .task-row.status-running { border-color: var(--accent-laser-border); }
+  .task-row.status-verifying { border-color: var(--accent-optical-border); }
+  .task-row.status-paused { border-color: rgba(245, 158, 11, 0.55); }
+  .task-row.status-draft { border-style: dashed; border-color: var(--accent-laser-border); background: var(--bg-elevated); }
+  .task-row.status-done { border-color: var(--accent-laser-border); }
+  .task-row.status-failed { border-color: rgba(244, 63, 94, 0.45); }
+
+  .task-head-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border-hairline); flex-wrap: wrap; }
+  .task-head-left { display: flex; align-items: center; gap: 8px; }
+  .task-seq-tag { font-size: 11px; font-weight: 700; color: var(--text-secondary); padding: 1px 6px; border-radius: 5px; background: var(--bg-subtle); border: 1px solid var(--border-hairline); }
+  .task-row.status-running .task-seq-tag, .task-row.status-done .task-seq-tag, .task-row.status-draft .task-seq-tag { color: var(--accent-laser); border-color: var(--accent-laser-border); background: var(--accent-laser-soft); }
+  .task-row.status-verifying .task-seq-tag { color: var(--accent-optical); border-color: var(--accent-optical-border); background: var(--accent-optical-soft); }
+  .task-row.status-paused .task-seq-tag { color: var(--accent-amber); border-color: rgba(245, 158, 11, 0.45); background: var(--accent-amber-soft); }
+  .task-row.status-failed .task-seq-tag { color: var(--accent-rose); border-color: rgba(244, 63, 94, 0.35); background: var(--accent-rose-soft); }
+
+  .task-ctrl-btns { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+  .task-mini-btn {
+    display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px;
+    border-radius: 5px; border: 1px solid var(--border-hairline); background: var(--bg-elevated);
+    color: var(--text-secondary); font-family: var(--font-ui); font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: all var(--transition-fast); white-space: nowrap;
+  }
+  .task-mini-btn:hover:not(:disabled) { color: var(--text-primary); border-color: var(--border-strong); background: var(--bg-hover); }
+  .task-mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .task-mini-btn.pause:hover:not(:disabled) { color: var(--accent-amber); border-color: rgba(245, 158, 11, 0.5); background: var(--accent-amber-soft); }
+  .task-mini-btn.resume { color: var(--accent-laser); border-color: var(--accent-laser-border); background: var(--accent-laser-soft); }
+  .task-mini-btn.resume:hover:not(:disabled) { background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: var(--btn-primary-bg); }
+  .task-mini-btn.enqueue { background: var(--btn-primary-bg); color: var(--btn-primary-text); border-color: var(--btn-primary-bg); }
+  .task-mini-btn.enqueue:hover:not(:disabled) { background: var(--btn-primary-hover); }
+  .task-mini-btn.stop:hover:not(:disabled) { color: var(--accent-rose); border-color: rgba(244, 63, 94, 0.45); background: var(--accent-rose-soft); }
+
+  .intra-toggle-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px;
+    border-radius: 999px; border: 1px solid var(--border-hairline); background: var(--bg-subtle);
+    color: var(--text-muted); font-family: var(--font-ui); font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: all var(--transition-fast);
+  }
+  .intra-toggle-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .intra-toggle-btn.on { border-color: var(--accent-laser-border); background: var(--accent-laser-soft); color: var(--accent-laser); }
+  .intra-switch-pill { width: 20px; height: 11px; border-radius: 999px; background: var(--border-strong); position: relative; transition: background var(--transition-fast); flex-shrink: 0; }
+  .intra-switch-pill::after { content: ""; position: absolute; top: 1.5px; left: 1.5px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-primary); transition: transform var(--transition-fast); }
+  .intra-toggle-btn.on .intra-switch-pill { background: var(--accent-laser); }
+  .intra-toggle-btn.on .intra-switch-pill::after { transform: translateX(9px); background: var(--btn-primary-text); }
+  .task-head-right { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-muted); }
+
+  .task-grid { display: grid; grid-template-columns: minmax(260px, 1.25fr) 22px minmax(240px, 1fr) 210px 30px; align-items: center; gap: 10px; }
+  .col-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .col-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-muted); }
+  .drive-tag { font-family: var(--font-mono); font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--bg-subtle); border: 1px solid var(--border-hairline); color: var(--text-secondary); }
+  .arrow-sep { display: grid; place-items: center; color: var(--text-muted); padding-top: 15px; }
+
+  .target-box {
+    display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 10px;
+    border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline);
+    transition: all var(--transition-fast); min-width: 0;
+  }
+  .target-box:hover { border-color: var(--border-strong); }
+  .target-box:focus-within { background: var(--bg-input); border-color: var(--accent-optical); }
+  .target-name-input { flex: 1; border: none; background: transparent; color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; outline: none; min-width: 0; }
+  .mode-tag { font-family: var(--font-mono); font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 4px; letter-spacing: 0.03em; flex-shrink: 0; }
+  .mode-tag.auto { color: var(--accent-laser); background: var(--accent-laser-soft); }
+  .mode-tag.custom { color: var(--accent-amber); background: var(--accent-amber-soft); }
+  .btn-reset-name { border: none; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 13px; padding: 2px 4px; border-radius: 4px; }
+  .btn-reset-name:hover { color: var(--text-primary); background: var(--bg-hover); }
+
+  .task-eta-col { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; padding-top: 2px; }
+  .task-status-line { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-secondary); }
+  .task-eta-val { font-size: 14px; font-weight: 650; color: var(--text-primary); }
+  .task-rate-sub { font-size: 11px; color: var(--text-muted); }
+
+  .btn-remove {
+    width: 28px; height: 28px; border-radius: 6px; border: 1px solid transparent; background: transparent;
+    color: var(--text-muted); cursor: pointer; display: grid; place-items: center; margin-top: 14px;
+  }
+  .btn-remove:hover { color: var(--accent-rose); background: var(--accent-rose-soft); border-color: rgba(244, 63, 94, 0.25); }
+
+  .task-progress-footer { display: flex; align-items: center; gap: 12px; }
+  .progress-track { flex: 1; height: 3px; border-radius: 999px; background: var(--bg-subtle); overflow: hidden; }
+  .progress-fill { height: 100%; border-radius: 999px; background: var(--accent-laser); width: 0%; transition: width 220ms linear, background var(--transition-fast); }
+  .task-row.status-verifying .progress-fill { background: var(--accent-optical); }
+  .task-row.status-paused .progress-fill { background: var(--accent-amber); }
+  .task-row.status-failed .progress-fill { background: var(--accent-rose); }
+  .task-meta-strip { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+  .task-error-banner { font-size: 11.5px; color: var(--accent-rose); background: var(--accent-rose-soft); border: 1px solid rgba(244, 63, 94, 0.28); border-radius: var(--radius-sm); padding: 6px 10px; word-break: break-all; }
+
+  .add-task-slot {
+    width: 100%; height: 46px; border-radius: var(--radius-md); border: 1px dashed var(--border-strong);
+    background: transparent; color: var(--text-secondary); font-family: var(--font-ui); font-size: 13px;
+    font-weight: 550; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+    transition: all var(--transition-fast);
+  }
+  .add-task-slot:hover { border-color: var(--accent-laser); color: var(--accent-laser); background: var(--accent-laser-soft); }
+  .add-plus-circle { width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; display: grid; place-items: center; font-size: 14px; line-height: 1; }
+
+  /* Advanced & Log Drawers */
+  .advanced-drawer { border: 1px solid var(--border-hairline); border-radius: var(--radius-md); background: var(--bg-surface); overflow: hidden; }
+  .advanced-toggle {
+    width: 100%; display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 16px; border: none; background: transparent; color: var(--text-secondary);
+    font-family: var(--font-ui); font-size: 12px; font-weight: 550; cursor: pointer;
+  }
+  .advanced-toggle:hover { background: var(--bg-elevated); color: var(--text-primary); }
+  .advanced-summary { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
+  .advanced-body { display: none; grid-template-columns: repeat(4, 1fr); gap: 14px; padding: 14px 16px 16px; border-top: 1px solid var(--border-hairline); background: var(--bg-subtle); }
+  .advanced-drawer.open .advanced-body { display: grid; }
+  .adv-field { display: flex; flex-direction: column; gap: 6px; }
+  .adv-label { font-size: 11.5px; color: var(--text-secondary); font-weight: 550; }
+  .adv-hint { font-size: 11px; color: var(--text-muted); }
+  .select-ctrl { height: 32px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline); background: var(--bg-input); color: var(--text-primary); font-family: var(--font-ui); font-size: 12px; outline: none; }
+
+  .log-console {
+    display: none; padding: 10px 14px; border-top: 1px solid var(--border-hairline);
+    background: var(--bg-subtle); font-family: var(--font-mono); font-size: 11.5px;
+    color: var(--text-secondary); max-height: 190px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  .advanced-drawer.open .log-console { display: block; }
+
+  /* Module 2 */
+  .archive-nameplate { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+  .nameplate-top { display: flex; align-items: center; gap: 10px; }
+  .nameplate-specs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-hairline); }
+  .spec-cell { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); }
+  .spec-k { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .spec-v { font-size: 13px; font-weight: 650; color: var(--text-primary); }
+
+  .extract-grid { display: grid; grid-template-columns: 1.25fr 0.85fr; gap: 14px; align-items: start; }
+  .extract-panel { padding: 16px 18px; display: flex; flex-direction: column; gap: 15px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .panel-title { font-size: 13.5px; font-weight: 650; color: var(--text-primary); }
+
+  .ruler-box { background: var(--bg-subtle); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .ruler-readout { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .dual-slider-wrap { position: relative; height: 32px; display: flex; align-items: center; }
+  .slider-track-bg { position: absolute; left: 0; right: 0; height: 5px; border-radius: 999px; background: var(--border-hairline); }
+  .slider-track-active { position: absolute; height: 5px; border-radius: 999px; background: var(--accent-optical); }
+  .dual-range { position: absolute; width: 100%; pointer-events: none; -webkit-appearance: none; appearance: none; background: transparent; height: 32px; margin: 0; }
+  .dual-range::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; pointer-events: all;
+    width: 16px; height: 16px; border-radius: 50%; background: var(--bg-surface);
+    border: 2.5px solid var(--accent-optical); cursor: ew-resize; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  }
+  .ruler-ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--text-muted); margin-top: -6px; }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .preset-chip {
+    height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border-hairline);
+    background: var(--bg-surface); color: var(--text-secondary); font-size: 11.5px; cursor: pointer;
+  }
+  .preset-chip:hover, .preset-chip.active { border-color: var(--accent-optical-border); color: var(--accent-optical); background: var(--accent-optical-soft); }
+
+  .range-inputs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .num-field { display: flex; flex-direction: column; gap: 4px; }
+  .num-field label { font-size: 11px; color: var(--text-muted); }
+  .num-input { height: 34px; padding: 0 10px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline); background: var(--bg-input); color: var(--text-primary); font-family: var(--font-mono); font-size: 13px; outline: none; }
+  .num-input:focus { border-color: var(--accent-optical); }
+  .extract-preview-card { display: grid; grid-template-columns: 1.4fr 0.8fr 0.8fr; gap: 10px; padding: 11px 13px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); }
+  .check-row { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; color: var(--text-secondary); }
+  .check-item { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+  .check-item input { accent-color: var(--accent-optical); width: 14px; height: 14px; }
+
+  .verify-steps { display: flex; flex-direction: column; gap: 7px; }
+  .v-step { display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); font-size: 12px; color: var(--text-secondary); }
+  .v-step.pass { border-color: var(--accent-laser-border); color: var(--text-primary); }
+  .v-step.running { border-color: var(--accent-optical-border); color: var(--accent-optical); }
+  .v-step.failed { border-color: rgba(244, 63, 94, 0.45); color: var(--accent-rose); }
+
+  /* Bottom Telemetry Dock */
+  .telemetry-dock { position: fixed; left: 0; right: 0; bottom: 0; background: var(--telemetry-bg); backdrop-filter: blur(12px); border-top: 1px solid var(--border-hairline); z-index: 50; }
+  .telemetry-inner { max-width: 1360px; margin: 0 auto; padding: 12px 24px; display: grid; grid-template-columns: minmax(340px, 1.2fr) minmax(300px, 1fr) auto; align-items: center; gap: 20px; }
+  .worker-ctrl-zone { display: flex; flex-direction: column; gap: 6px; }
+  .worker-top-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .seg-control { display: inline-flex; padding: 2px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border-hairline); gap: 2px; }
+  .seg-btn { height: 26px; padding: 0 9px; border: none; border-radius: 4px; background: transparent; color: var(--text-secondary); font-family: var(--font-mono); font-size: 12px; font-weight: 600; cursor: pointer; }
+  .seg-btn:hover { color: var(--text-primary); }
+  .seg-btn.active { background: var(--bg-surface); color: var(--accent-laser); box-shadow: inset 0 0 0 1px var(--accent-laser-border); }
+
+  .custom-workers-wrap { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--bg-input); border: 1px solid var(--border-hairline); }
+  .custom-workers-wrap:focus-within, .custom-workers-wrap.active { border-color: var(--accent-laser-border); box-shadow: 0 0 0 2px var(--accent-laser-soft); }
+  .custom-workers-wrap span { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
+  .custom-workers-input { width: 38px; border: none; background: transparent; color: var(--text-primary); font-family: var(--font-mono); font-size: 12.5px; font-weight: 650; text-align: center; outline: none; }
+  .custom-workers-wrap.active .custom-workers-input { color: var(--accent-laser); }
+
+  .worker-dots { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; background: var(--bg-subtle); border: 1px solid var(--border-hairline); }
+  .worker-dots-label { font-size: 10.5px; color: var(--text-muted); margin-left: 4px; white-space: nowrap; }
+  .w-dot { width: 7px; height: 7px; border-radius: 2px; background: var(--border-strong); }
+  .w-dot.armed { background: var(--text-muted); }
+  .w-dot.busy { background: var(--accent-laser); box-shadow: 0 0 0 2px var(--accent-laser-soft); }
+  .io-guardrail { font-size: 11.5px; display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+  .io-guardrail.warn { color: var(--accent-amber); }
+  .io-guardrail.ok { color: var(--accent-laser); }
+
+  .global-eta-zone { display: flex; align-items: center; justify-content: center; gap: 22px; padding: 4px 16px; border-left: 1px solid var(--border-hairline); border-right: 1px solid var(--border-hairline); }
+  .eta-block { display: flex; flex-direction: column; gap: 1px; }
+  .eta-k { font-size: 10.5px; color: var(--text-muted); letter-spacing: 0.04em; text-transform: uppercase; }
+  .eta-big { font-size: 21px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); line-height: 1.15; }
+  .eta-sub { font-size: 11.5px; color: var(--text-secondary); }
+
+  .action-zone { display: flex; align-items: center; gap: 8px; }
+  .btn-primary {
+    height: 38px; padding: 0 18px; border-radius: var(--radius-sm); border: none;
+    background: var(--btn-primary-bg); color: var(--btn-primary-text);
+    font-family: var(--font-ui); font-size: 13px; font-weight: 650; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  }
+  .btn-primary:hover { background: var(--btn-primary-hover); }
+  .btn-primary.optical { background: var(--accent-optical); color: #FFFFFF; }
+  .btn-primary.danger { background: var(--accent-rose); color: #FFFFFF; }
+  .btn-secondary {
+    height: 38px; padding: 0 13px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
+    background: var(--bg-surface); color: var(--text-secondary); font-family: var(--font-ui); font-size: 12.5px;
+    font-weight: 550; cursor: pointer; white-space: nowrap;
+  }
+  .btn-secondary:hover { color: var(--text-primary); border-color: var(--border-strong); background: var(--bg-hover); }
+
+  .toast {
+    position: fixed; top: 18px; right: 24px; padding: 9px 14px; border-radius: var(--radius-sm);
+    background: var(--bg-surface); border: 1px solid var(--border-strong); color: var(--text-primary);
+    font-size: 12.5px; box-shadow: var(--shadow-elev); opacity: 0; transform: translateY(-8px);
+    pointer-events: none; transition: all 200ms ease; z-index: 90; max-width: 460px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.err { border-color: var(--accent-rose); color: var(--accent-rose); }
+
+  @media (max-width: 1080px) {
+    .task-grid { grid-template-columns: 1fr 1fr; }
+    .arrow-sep { display: none; }
+    .extract-grid { grid-template-columns: 1fr; }
+    .nameplate-specs { grid-template-columns: repeat(3, 1fr); }
+    .telemetry-inner { grid-template-columns: 1fr; gap: 10px; }
+    .global-eta-zone { border: none; justify-content: flex-start; padding: 0; }
+  }
+</style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="brand-bar">
+      <div class="brand-left">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <div class="brand-title">
+            PIV Lossless Studio
+            <span class="badge-pill laser mono">FFV1 v3 · 100% Bit-Exact</span>
+          </div>
+          <div class="brand-sub">实验室原始高速相机图像无损归档 · 多路并行与冷存验证工作台</div>
+        </div>
+      </div>
+      <div class="brand-right">
+        <span class="badge-pill mono" id="hostCpuBadge">本机回环已连接</span>
+        <button class="icon-btn" id="btnThemeToggle" type="button" title="切换日光 / 暗室主题">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+          <span id="themeLabel">日光模式</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dual Top Module Cards -->
+    <nav class="module-switcher" aria-label="功能模块切换">
+      <button class="module-card active" data-module="pack" type="button">
+        <div class="module-card-main">
+          <div class="module-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5M12 22V12"></path></svg>
+          </div>
+          <div class="module-label-group">
+            <div class="module-title"><span class="module-index mono">01</span> 无损归档压缩</div>
+            <div class="module-desc">多文件夹队列 · 自动派生目标名 · 单目录/多目录并行与全量 SHA-256 核验</div>
+          </div>
+        </div>
+        <div class="module-telemetry">
+          <span class="badge-pill laser mono"><span class="live-dot" id="packLiveDot"></span><span id="packCardSummary">待添加任务</span></span>
+          <span class="mono" style="font-size:11px;color:var(--text-muted);" id="packCardEtaMini">预估总耗时 --:--:--</span>
+        </div>
+      </button>
+
+      <button class="module-card" data-module="extract" type="button">
+        <div class="module-card-main">
+          <div class="module-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="3" width="20" height="14" rx="2"></rect><path d="M8 21h8M12 17v4M7 8h2M7 12h4M15 8l2 2-2 2"></path></svg>
+          </div>
+          <div class="module-label-group">
+            <div class="module-title"><span class="module-index mono">02</span> 按需提取帧与校验</div>
+            <div class="module-desc">O(1) 区间提取字节级原 TIFF（供 PIVlab / MATLAB）· 冷存储自检</div>
+          </div>
+        </div>
+        <div class="module-telemetry">
+          <span class="badge-pill optical mono" id="extractCardBadge">未载入归档</span>
+          <span class="mono" style="font-size:11px;color:var(--text-muted);" id="extractCardSub">请选择 .piv_archive 目录</span>
+        </div>
+      </button>
+    </nav>
+
+    <!-- MODULE 1: PACK -->
+    <section class="module-view active" id="viewPack">
+      <div class="card dest-root-bar">
+        <div class="dest-root-left">
+          <div class="field-kicker">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            默认目标根目录
+          </div>
+          <div class="path-input-wrap">
+            <input class="path-input" id="defaultDestRoot" placeholder="例如 D:\PIV_Archives" spellcheck="false" />
+            <button class="btn-browse" id="btnPickRoot" type="button">浏览…</button>
+          </div>
+        </div>
+        <div class="suffix-chip">
+          自动命名后缀
+          <select class="suffix-select" id="autoSuffixSelect">
+            <option value=".piv_archive" selected>.piv_archive</option>
+            <option value="_archive">_archive</option>
+            <option value="">（与源文件夹同名）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="queue-section">
+        <div class="queue-toolbar">
+          <div class="queue-toolbar-left">
+            <span class="section-title">归档任务队列</span>
+            <span class="badge-pill mono" id="queueCountPill">0 个文件夹</span>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <span style="font-size:11.5px;color:var(--text-muted);">单击目标名可原地自定义改名 · 左上角开关可启用单目录多进程并发</span>
+            <button class="icon-btn" id="btnAddFolderTop" type="button" style="height:28px;">+ 选择源文件夹</button>
+          </div>
+        </div>
+
+        <div class="queue-list" id="queueList"></div>
+
+        <button class="add-task-slot" id="btnAddSlot" type="button">
+          <span class="add-plus-circle">+</span>
+          <span id="addSlotLabel">点击添加下一个待压缩的源文件夹（支持手动输入或浏览选择，自动派生目标文件夹名）</span>
+        </button>
+      </div>
+
+      <!-- Advanced Parameters Drawer -->
+      <div class="advanced-drawer" id="advancedDrawer">
+        <button class="advanced-toggle" id="btnToggleAdvanced" type="button">
+          <span>高级归档参数（日常保持默认即可）</span>
+          <span class="advanced-summary mono">
+            <span id="advSummaryText">gray16le · 单文件母带 · 单文件预览 MP4 (CRF 24)</span>
+            <span id="advChevron">▾</span>
+          </span>
+        </button>
+        <div class="advanced-body">
+          <div class="adv-field">
+            <label class="adv-label">无损母带像素格式</label>
+            <select class="select-ctrl mono" id="advPixFmt">
+              <option value="gray16le" selected>gray16le (默认 · 零截断风险)</option>
+              <option value="gray12le">gray12le (强制每帧 ≤4095 断言)</option>
+            </select>
+            <span class="adv-hint">gray16le 仅多占 0.026%，彻底防截断</span>
+          </div>
+          <div class="adv-field">
+            <label class="adv-label">母带分卷策略</label>
+            <select class="select-ctrl" id="advChunkMode">
+              <option value="single" selected>单文件母带（最简洁）</option>
+              <option value="1h">每 1 小时大卷（21,600 帧 · 支持断点续传）</option>
+              <option value="10k">每 10,000 帧分卷（支持断点续传）</option>
+            </select>
+            <span class="adv-hint">分卷模式预览仍自动合并为唯一单文件 MP4</span>
+          </div>
+          <div class="adv-field">
+            <label class="adv-label">预览代理视频 (Proxy MP4)</label>
+            <select class="select-ctrl" id="advProxy">
+              <option value="crf24" selected>开启 · 1280px · CRF 24 · 每5秒关键帧</option>
+              <option value="crf20">开启 · 1280px · 高画质 CRF 20</option>
+              <option value="off">关闭（仅归档无损母带）</option>
+            </select>
+            <span class="adv-hint">65536-LUT 自动拉伸，任意设备 16× 丝滑播放</span>
+          </div>
+          <div class="adv-field">
+            <label class="adv-label">断点续传 / 覆写选项</label>
+            <div style="display:flex;flex-direction:column;gap:6px;padding-top:2px;">
+              <label class="check-item"><input type="checkbox" id="chkResume" /> 分卷模式启用断点续传 (--resume)</label>
+              <label class="check-item"><input type="checkbox" id="chkOverwrite" /> 允许覆写已有目标目录 (--overwrite)</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Engine Logs Drawer -->
+      <div class="advanced-drawer" id="packLogDrawer">
+        <button class="advanced-toggle" id="btnTogglePackLog" type="button">
+          <span>实时执行日志（后端 stdout / 错误明细）</span>
+          <span class="advanced-summary mono"><span id="packLogCount">0 行</span><span id="packLogChevron">▾</span></span>
+        </button>
+        <div class="log-console" id="packLogConsole">尚未运行归档任务。</div>
+      </div>
+    </section>
+
+    <!-- MODULE 2: EXTRACT & VERIFY -->
+    <section class="module-view" id="viewExtract">
+      <div class="card archive-nameplate">
+        <div class="nameplate-top">
+          <div class="field-kicker">归档文件夹</div>
+          <div class="path-input-wrap">
+            <input class="path-input" id="extractArchivePath" placeholder="选择包含 03_metadata/dataset_info.json 的归档目录" spellcheck="false" />
+            <button class="btn-browse" id="btnPickArchive" type="button">浏览…</button>
+            <button class="btn-browse" id="btnLoadArchive" type="button" style="color:var(--accent-optical);border-color:var(--accent-optical-border);">载入</button>
+          </div>
+          <button class="icon-btn" id="btnOpenProxy" type="button" style="border-color:var(--accent-optical-border);color:var(--accent-optical);">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+            打开预览 MP4
+          </button>
+        </div>
+
+        <div class="nameplate-specs">
+          <div class="spec-cell"><span class="spec-k">总帧数</span><span class="spec-v mono" id="specFrames">--</span></div>
+          <div class="spec-cell"><span class="spec-k">分辨率 / 位深</span><span class="spec-v mono" id="specGeom">--</span></div>
+          <div class="spec-cell"><span class="spec-k">实测采集帧率</span><span class="spec-v mono" id="specFps">--</span></div>
+          <div class="spec-cell"><span class="spec-k">拍摄总时长</span><span class="spec-v mono" id="specDur">--</span></div>
+          <div class="spec-cell"><span class="spec-k">BCD 硬件丢帧</span><span class="spec-v mono" id="specDrops">--</span></div>
+          <div class="spec-cell"><span class="spec-k">归档认证状态</span><span class="spec-v mono" id="specVerified">--</span></div>
+        </div>
+      </div>
+
+      <div class="extract-grid">
+        <div class="card extract-panel">
+          <div class="panel-head">
+            <div class="panel-title">提取帧区间与还原配置</div>
+            <span class="badge-pill optical mono">O(1) SHA-256 锁定快进</span>
+          </div>
+
+          <div class="ruler-box">
+            <div class="ruler-readout">
+              <div>
+                <span style="font-size:11.5px;color:var(--text-muted);">已选帧区间（0-based 索引）</span>
+                <div class="mono" style="font-size:16px;font-weight:700;margin-top:2px;">
+                  <span id="lblRangeStart">0</span>
+                  <span style="color:var(--text-muted);margin:0 6px;">→</span>
+                  <span id="lblRangeEnd">0</span>
+                  <span class="badge-pill optical mono" style="margin-left:8px;vertical-align:middle;" id="lblRangeCount">0 帧</span>
+                </div>
+              </div>
+              <div class="mono" style="text-align:right;font-size:12px;color:var(--text-secondary);" id="lblRangeTime">00:00:00 → 00:00:00</div>
+            </div>
+
+            <div class="dual-slider-wrap">
+              <div class="slider-track-bg"></div>
+              <div class="slider-track-active" id="sliderTrackActive"></div>
+              <input type="range" class="dual-range" id="rangeStart" min="0" max="100" value="0" />
+              <input type="range" class="dual-range" id="rangeEnd" min="1" max="100" value="100" />
+            </div>
+            <div class="ruler-ticks mono" id="rulerTicks">
+              <span>0</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span>
+            </div>
+
+            <div class="preset-row" id="presetRow">
+              <button class="preset-chip" data-kind="first100" type="button">前 100 帧试算</button>
+              <button class="preset-chip" data-kind="first1000" type="button">前 1,000 帧</button>
+              <button class="preset-chip" data-kind="mid1000" type="button">中段 1,000 帧</button>
+              <button class="preset-chip" data-kind="last500" type="button">末尾 500 帧</button>
+              <button class="preset-chip" data-kind="all" type="button">全量还原</button>
+            </div>
+          </div>
+
+          <div class="range-inputs">
+            <div class="num-field">
+              <label>起始帧索引 (Start, 含)</label>
+              <input type="number" class="num-input" id="inputStart" min="0" value="0" />
+            </div>
+            <div class="num-field">
+              <label>结束帧索引 (End, 不含)</label>
+              <input type="number" class="num-input" id="inputEnd" min="1" value="100" />
+            </div>
+            <div class="num-field">
+              <label>提取总帧数</label>
+              <input type="text" class="num-input" id="inputCountReadonly" value="100" readonly style="color:var(--accent-optical);" />
+            </div>
+          </div>
+
+          <div class="col-block">
+            <div class="col-label"><span>还原 TIFF 输出目录（供 MATLAB / PIVlab / DaVis 直接读取）</span></div>
+            <div class="path-input-wrap">
+              <input class="path-input" id="extractOutDir" placeholder="请选择还原 TIFF 的目标输出文件夹" spellcheck="false" />
+              <button class="btn-browse" id="btnPickExtractOut" type="button">浏览…</button>
+            </div>
+          </div>
+
+          <div class="extract-preview-card">
+            <div class="col-block">
+              <span class="spec-k">归档首尾文件示例</span>
+              <span class="mono" style="font-size:11.5px;color:var(--text-primary);margin-top:2px;" id="lblTiffFilenames">--</span>
+            </div>
+            <div class="col-block">
+              <span class="spec-k">预计占用磁盘空间</span>
+              <span class="mono" style="font-size:13.5px;font-weight:650;margin-top:2px;" id="lblExtractSize">--</span>
+            </div>
+            <div class="col-block">
+              <span class="spec-k">预估提取耗时 (ETA)</span>
+              <span class="mono" style="font-size:13.5px;font-weight:650;color:var(--accent-optical);margin-top:2px;" id="lblExtractEtaPreview">--:--:--</span>
+            </div>
+          </div>
+
+          <div class="check-row">
+            <label class="check-item"><input type="checkbox" id="chkExtractSha" checked /> 还原后逐文件校验 SHA-256（100% 字节一致）</label>
+            <label class="check-item"><input type="checkbox" id="chkExtractExtra" checked /> 同步恢复 <span class="mono">.tif.rec</span> 与原始修改时间</label>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="card extract-panel">
+            <div class="panel-head">
+              <div class="panel-title">提取执行监视</div>
+              <span class="badge-pill mono" id="extractRunBadge">待命</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:flex-end;">
+              <div>
+                <div class="eta-k">提取预估剩余时间 (ETA)</div>
+                <div class="eta-big mono" id="extractLiveEta" style="font-size:24px;margin-top:2px;">--:--:--</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="mono" style="font-size:13px;font-weight:600;" id="extractLiveFrames">0 / 0<span class="unit">frames</span></div>
+                <div class="mono" style="font-size:11.5px;color:var(--text-muted);" id="extractLiveSpeed">--</div>
+              </div>
+            </div>
+            <div class="progress-track" style="height:5px;">
+              <div class="progress-fill" id="extractProgressBar" style="background:var(--accent-optical);width:0%;"></div>
+            </div>
+            <div id="extractMsgBox" style="font-size:11.5px;color:var(--text-secondary);display:none;"></div>
+            <div style="display:flex;gap:8px;">
+              <button class="btn-primary optical" id="btnRunExtract" type="button" style="flex:1;justify-content:center;">开始提取原 TIFF</button>
+              <button class="btn-secondary" id="btnStopExtract" type="button" style="display:none;">停止</button>
+            </div>
+          </div>
+
+          <div class="card extract-panel">
+            <div class="panel-head">
+              <div class="panel-title">冷存储 6 步全链路巡检 (<span class="mono">verify</span>)</div>
+              <div style="display:flex;gap:6px;">
+                <button class="icon-btn" id="btnRunVerify" type="button" style="height:28px;">执行全量自检</button>
+                <button class="icon-btn" id="btnStopVerify" type="button" style="height:28px;display:none;color:var(--accent-rose);">停止</button>
+              </div>
+            </div>
+            <div class="verify-steps" id="verifyStepsList">
+              <div class="v-step" data-vstep="0"><span>1. 核对 <span class="mono">05_SHA256SUMS.txt</span> 全文件哈希</span><span class="mono">待检</span></div>
+              <div class="v-step" data-vstep="1"><span>2. <span class="mono">ffprobe</span> 校验流编码 / 位深 / 分辨率</span><span class="mono">待检</span></div>
+              <div class="v-step" data-vstep="2"><span>3. 检查 <span class="mono">tiff_headers.bin.z</span> 头部补丁完整性</span><span class="mono">待检</span></div>
+              <div class="v-step" data-vstep="3"><span>4. 核验 <span class="mono">.tif.rec</span> 相机附属文件哈希</span><span class="mono">待检</span></div>
+              <div class="v-step" data-vstep="4"><span>5. 全帧 FFV1 CRC 强检 + 逐帧像素 SHA-256</span><span class="mono">待检</span></div>
+              <div class="v-step" data-vstep="5"><span>6. 首 / 中 / 尾帧完整重构 TIFF 字节级校验</span><span class="mono">待检</span></div>
+            </div>
+            <div id="verifyErrBox" class="task-error-banner" style="display:none;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- FIXED BOTTOM TELEMETRY & CONCURRENCY DOCK -->
+  <footer class="telemetry-dock" id="telemetryDock">
+    <div class="telemetry-inner">
+      <div class="worker-ctrl-zone">
+        <div class="worker-top-row">
+          <span class="field-kicker">并行路线</span>
+          <div class="seg-control" id="workerSegCtrl" role="radiogroup" aria-label="并行压缩路线数">
+            <button class="seg-btn" data-workers="1" type="button">1 路</button>
+            <button class="seg-btn active" data-workers="2" type="button">2 路</button>
+            <button class="seg-btn" data-workers="3" type="button">3 路</button>
+            <button class="seg-btn" data-workers="4" type="button">4 路</button>
+          </div>
+          <label class="custom-workers-wrap" id="customWorkersWrap" title="手动输入并行路线数（1 ~ 32 路）">
+            <span>自定义</span>
+            <input type="number" class="custom-workers-input" id="customWorkersInput" min="1" max="32" value="2" />
+            <span>路</span>
+          </label>
+          <div class="worker-dots" id="workerDots" title="并行 Worker 通道状态"></div>
+        </div>
+        <div class="io-guardrail" id="ioGuardrailText"><span>●</span><span>添加源文件夹后自动分析并行拓扑</span></div>
+      </div>
+
+      <div class="global-eta-zone">
+        <div class="eta-block">
+          <span class="eta-k">全局预估剩余时间 (Total ETA)</span>
+          <div class="eta-big mono" id="globalEtaValue">--:--:--</div>
+          <div class="eta-sub mono" id="globalFinishClock">等待开始</div>
+        </div>
+        <div class="eta-block">
+          <span class="eta-k">实时 / 预估吞吐 &amp; 空间节省</span>
+          <div class="mono" style="font-size:15px;font-weight:650;" id="globalThroughput">--</div>
+          <div class="eta-sub mono" id="globalSpaceEst">--</div>
+        </div>
+      </div>
+
+      <div class="action-zone">
+        <button class="btn-primary" id="btnStartPack" type="button">
+          <span id="btnStartLabel">开始归档压缩</span>
+        </button>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+  const SESSION_TOKEN = "__PIV_SESSION_TOKEN__";
+  const $ = (id) => document.getElementById(id);
+
+  const INVALID_NAME_RE = /[<>:"/\\|?*\x00-\x1f]/;
+  let pollInFlight = false;
+  let startSubmitting = false;
+
+  const state = {
+    theme: "light",
+    activeModule: "pack",
+    destRoot: "",
+    autoSuffix: ".piv_archive",
+    workers: 2,
+    nextId: 2,
+    backendRunning: false,
+    userEditedQueue: false,
+    tasks: [
+      {
+        id: "t1",
+        src: "",
+        frames: 0,
+        sizeGiB: 0,
+        scanned: false,
+        customName: null,
+        intraParallel: false,
+        status: "idle", // idle | draft | queued | running | verifying | paused | done | failed | cancelled
+        phase: "idle",
+        committedDestRoot: "",
+        committedTargetName: "",
+        doneFrames: 0,
+        progress: 0,
+        fps: 0,
+        etaSec: 0,
+        assignedWorkers: 0,
+        error: "",
+        logs: [],
+      },
+    ],
+    archiveInfo: null,
+    extractStart: 0,
+    extractEnd: 100,
+  };
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(msg, isErr = false) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.toggle("err", isErr);
+    t.classList.add("show");
+    clearTimeout(t._tid);
+    t._tid = setTimeout(() => t.classList.remove("show"), 3200);
+  }
+
+  async function apiFetch(path, opts = {}) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: {
+        "X-PIV-Token": SESSION_TOKEN,
+        ...(opts.body ? { "Content-Type": "application/json" } : {}),
+        ...(opts.headers || {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.code = data.code || "";
+      throw err;
+    }
+    return data;
+  }
+
+  function baseFolderName(pathStr) {
+    const clean = (pathStr || "").trim().replace(/[\\/]+$/, "");
+    const parts = clean.split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
+
+  function joinWinPath(root, name) {
+    const r = (root || "").trim().replace(/[\\/]+$/, "");
+    if (!r) return name;
+    return `${r}\\${name}`;
+  }
+
+  function extractDrive(pathStr) {
+    const m = (pathStr || "").trim().match(/^([A-Za-z]:)/);
+    return m ? m[1].toUpperCase() : "LOCAL";
+  }
+
+  function isTaskEditable(task) {
+    if (!state.backendRunning) return true;
+    return task.status === "draft";
+  }
+
+  function getAutoTargetName(task) {
+    const base = baseFolderName(task.src);
+    return base ? (base + state.autoSuffix) : "";
+  }
+
+  function getEffectiveTargetName(task) {
+    if ((!isTaskEditable(task) || task.status === "done") && task.committedTargetName) {
+      return task.committedTargetName;
+    }
+    if (task.customName !== null && task.customName.trim() !== "") {
+      return task.customName.trim();
+    }
+    return getAutoTargetName(task);
+  }
+
+  function getTaskDestLabel(task) {
+    const useCommitted = (!isTaskEditable(task) || task.status === "done") && task.committedDestRoot;
+    if (useCommitted && task.committedDestRoot !== state.destRoot.trim()) {
+      return `目标文件夹名（位于 ${task.committedDestRoot}）`;
+    }
+    return "目标文件夹名（位于默认根目录下）";
+  }
+
+  function isValidTargetName(name) {
+    const clean = (name || "").trim();
+    if (!clean || clean === "." || clean === "..") return false;
+    if (INVALID_NAME_RE.test(clean) || clean.endsWith(".")) return false;
+    return true;
+  }
+
+  function fmtHMS(sec) {
+    if (!isFinite(sec) || sec <= 0) return "00:00:00";
+    const s = Math.round(sec);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return [h, m, r].map((v) => String(v).padStart(2, "0")).join(":");
+  }
+
+  function fmtWallFinish(remainSec) {
+    if (!isFinite(remainSec) || remainSec <= 0) return "即将完成";
+    const d = new Date(Date.now() + remainSec * 1000);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mm = String(d.getMinutes()).padStart(2, "0");
+    const dayDiff = d.getDate() !== new Date().getDate() ? "次日 " : "";
+    return `预计 ${dayDiff}${hh}:${mm} 完成`;
+  }
+
+  function estimateModel() {
+    const valid = state.tasks.filter((t) => t.src.trim() && !["done", "failed", "cancelled", "draft", "paused"].includes(t.status));
+    // When running, prioritize actively running/verifying tasks so guardrail reflects live disk I/O
+    const prioritized = state.backendRunning
+      ? [
+          ...valid.filter((t) => t.status === "running" || t.status === "verifying"),
+          ...valid.filter((t) => t.status !== "running" && t.status !== "verifying"),
+        ]
+      : valid;
+    const hasIntra = prioritized.some((t) => t.intraParallel);
+    const effLanes = prioritized.length === 0 ? 0 : (hasIntra ? state.workers : Math.min(state.workers, prioritized.length));
+    const laneAlloc = new Map();
+    if (effLanes > 0) {
+      const batch = prioritized.slice(0, Math.min(prioritized.length, state.workers));
+      let rem = effLanes;
+      batch.forEach((t) => { laneAlloc.set(t.id, 1); rem -= 1; });
+      const intraT = batch.filter((t) => t.intraParallel);
+      let k = 0;
+      while (rem > 0 && intraT.length > 0) {
+        const t = intraT[k % intraT.length];
+        laneAlloc.set(t.id, (laneAlloc.get(t.id) || 1) + 1);
+        rem -= 1; k += 1;
+      }
+    }
+    const srcDriveCounts = {};
+    const dstDriveCounts = {};
+    const sameDriveRWSet = new Set();
+    laneAlloc.forEach((lanes, tid) => {
+      const t = prioritized.find((x) => x.id === tid);
+      if (!t) return;
+      const sd = extractDrive(t.src);
+      srcDriveCounts[sd] = (srcDriveCounts[sd] || 0) + lanes;
+      const dstRoot = ((!isTaskEditable(t) || t.status === "done") && t.committedDestRoot) ? t.committedDestRoot : state.destRoot;
+      if (dstRoot && dstRoot.trim()) {
+        const dd = extractDrive(dstRoot);
+        dstDriveCounts[dd] = (dstDriveCounts[dd] || 0) + lanes;
+        if (sd === dd && sd !== "LOCAL") sameDriveRWSet.add(sd);
+      }
+    });
+    const crowdedSrc = Object.entries(srcDriveCounts).filter(([, c]) => c >= 2).map(([d, c]) => [`源 ${d}`, c]);
+    const crowdedDst = Object.entries(dstDriveCounts).filter(([, c]) => c >= 2).map(([d, c]) => [`目标 ${d}`, c]);
+    const crowdedDrives = [...crowdedSrc, ...crowdedDst];
+    const sameDriveRW = Array.from(sameDriveRWSet);
+    // Calibrated end-to-end effective throughput (encode ~7 fps + verify ~8.5 fps + final SHA256SUMS ~55 MiB/s => ~2.7 fps full lifecycle)
+    const baseFps = 2.7;
+    let eff = 1.0;
+    if (effLanes > 1) {
+      eff = crowdedDrives.length
+        ? Math.max(0.22, 1.0 / (1.0 + 0.36 * (effLanes - 1)))
+        : Math.max(0.28, 1.0 / (1.0 + 0.085 * (effLanes - 1)));
+    }
+    const estTotalFps = effLanes > 0 ? baseFps * effLanes * eff : baseFps;
+    return { effLanes, laneAlloc, crowdedDrives, sameDriveRW, estTotalFps, eff };
+  }
+
+  function resetTaskProgress(task) {
+    if (task.status !== "draft") {
+      task.status = "idle";
+      task.phase = "idle";
+    }
+    task.committedDestRoot = "";
+    task.committedTargetName = "";
+    task.doneFrames = 0;
+    task.progress = 0;
+    task.fps = 0;
+    task.etaSec = 0;
+    task.assignedWorkers = 0;
+    task.error = "";
+    task.logs = [];
+  }
+
+  function setSiblingBtnsDisabled(btn, disabled) {
+    const parent = btn && btn.parentElement;
+    if (!parent) {
+      if (btn) btn.disabled = disabled;
+      return;
+    }
+    parent.querySelectorAll("button").forEach((b) => { b.disabled = disabled; });
+  }
+
+  async function handlePauseTask(task, btn) {
+    setSiblingBtnsDisabled(btn, true);
+    try {
+      await apiFetch("/api/pack/task/pause", {
+        method: "POST",
+        body: JSON.stringify({ task_id: task.id }),
+      });
+      showToast(task.status === "queued" ? "已暂缓该排队任务" : "已暂停该任务（CPU/磁盘归零，进度完整保留）");
+      await pollState();
+    } catch (err) {
+      showToast(err.message, true);
+      setSiblingBtnsDisabled(btn, false);
+    }
+  }
+
+  async function handleResumeTask(task, btn) {
+    setSiblingBtnsDisabled(btn, true);
+    try {
+      await apiFetch("/api/pack/task/resume", {
+        method: "POST",
+        body: JSON.stringify({ task_id: task.id }),
+      });
+      showToast("已恢复该任务继续执行");
+      await pollState();
+    } catch (err) {
+      showToast(err.message, true);
+      setSiblingBtnsDisabled(btn, false);
+    }
+  }
+
+  async function handleStopTask(task, btn) {
+    const isLive = ["running", "verifying", "paused"].includes(task.status);
+    if (isLive && !confirm(`确定只停止任务「${getEffectiveTargetName(task) || task.src}」并清理其未完成临时文件吗？\n队列中的其他任务将不受影响。`)) {
+      return;
+    }
+    setSiblingBtnsDisabled(btn, true);
+    try {
+      await apiFetch("/api/pack/task/stop", {
+        method: "POST",
+        body: JSON.stringify({ task_id: task.id }),
+      });
+      showToast(isLive ? "已停止该单任务，队列中其余任务继续运行" : "已将该排队任务移出执行队列");
+      await pollState();
+    } catch (err) {
+      showToast(err.message, true);
+      setSiblingBtnsDisabled(btn, false);
+    }
+  }
+
+  async function handleEnqueueDraft(task, btn) {
+    const src = task.src.trim();
+    if (!src) {
+      showToast("请先为追加任务选择源文件夹！", true);
+      return;
+    }
+    const root = state.destRoot.trim();
+    if (!root) {
+      showToast("请先填写或浏览选择「默认目标根目录」！", true);
+      return;
+    }
+    const tName = getEffectiveTargetName(task);
+    if (!isValidTargetName(tName)) {
+      showToast(`非法目标文件夹名称：${tName || "(空)"}，请修正后再加入队列`, true);
+      return;
+    }
+    setSiblingBtnsDisabled(btn, true);
+    try {
+      const res = await apiFetch("/api/pack/add-task", {
+        method: "POST",
+        body: JSON.stringify({
+          id: task.id,
+          src,
+          dest_root: root,
+          target_name: tName,
+          intra_parallel: task.intraParallel,
+        }),
+      });
+      const bt = res.task;
+      task.id = bt.id;
+      task.src = bt.src;
+      task.frames = bt.frames;
+      task.sizeGiB = bt.size_gib;
+      task.scanned = true;
+      task.committedDestRoot = bt.dest_root;
+      task.committedTargetName = bt.target_name;
+      task.status = bt.status;
+      task.phase = bt.phase;
+      task.logs = bt.logs || [];
+      showToast(`已动态加入运行队列：${bt.target_name}（${bt.frames.toLocaleString()} 帧）`);
+      renderQueue();
+      await pollState();
+    } catch (err) {
+      if (err.code === "BATCH_NOT_RUNNING") {
+        state.backendRunning = false;
+        task.status = "idle";
+        task.phase = "idle";
+        renderQueue();
+        pollState();
+        showToast("当前批次刚刚结束，该任务已转为待命，点击底部「开始归档压缩」即可启动", false);
+      } else {
+        showToast(err.message, true);
+        setSiblingBtnsDisabled(btn, false);
+      }
+    }
+  }
+
+  function syncTaskActionButtons(row, task) {
+    const ctrlWrap = row.querySelector(".task-ctrl-btns");
+    if (!ctrlWrap) return;
+    const key = `${task.status}:${state.backendRunning ? 1 : 0}`;
+    if (row.dataset.ctrlKey === key) return;
+    row.dataset.ctrlKey = key;
+    ctrlWrap.innerHTML = "";
+
+    const addBtn = (cls, label, title, onClick) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `task-mini-btn ${cls}`;
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("click", () => onClick(task, b));
+      ctrlWrap.appendChild(b);
+    };
+
+    if (task.status === "draft") {
+      addBtn("enqueue", "+ 加入运行队列", "立即校验并动态追加到当前运行中的归档队列", handleEnqueueDraft);
+    } else if (state.backendRunning && (task.status === "running" || task.status === "verifying")) {
+      addBtn("pause", "⏸ 暂停", "冻结此任务进程树（CPU/磁盘归零，进度完整保留）", handlePauseTask);
+      addBtn("stop", "■ 停止", "仅停止此任务并释放通道，不影响其他任务", handleStopTask);
+    } else if (state.backendRunning && task.status === "paused") {
+      addBtn("resume", "▶ 继续", "恢复此任务继续执行", handleResumeTask);
+      addBtn("stop", "■ 停止", "终止此已暂停任务并清理临时文件", handleStopTask);
+    } else if (state.backendRunning && task.status === "queued") {
+      addBtn("pause", "⏸ 暂缓", "暂缓此排队任务，调度器将跳过它直到恢复", handlePauseTask);
+      addBtn("stop", "✕ 移出", "将此排队任务移出当前运行队列", handleStopTask);
+    }
+  }
+
+  function updateTaskRowInPlace(row, task, idx, model) {
+    const drive = extractDrive(task.src);
+    const assigned = task.assignedWorkers || model.laneAlloc.get(task.id) || (task.intraParallel ? state.workers : 1);
+    let statusLabel = "待命";
+    let dotHtml = "";
+    if (task.status === "draft") {
+      statusLabel = "草稿 · 待入队";
+      dotHtml = '<span class="live-dot" style="background:var(--accent-laser);"></span>';
+    } else if (task.status === "queued") statusLabel = "排队等待";
+    else if (task.status === "running") {
+      statusLabel = assigned > 1 ? `FFV1 ${assigned} 段并发编码` : "FFV1 编码中";
+      dotHtml = '<span class="live-dot running"></span>';
+    } else if (task.status === "verifying") {
+      statusLabel = task.phase === "concat" ? "无损拼合 (-c copy)" : (task.phase === "hashing" ? "生成 SHA256SUMS" : "CRC + SHA 核验");
+      dotHtml = '<span class="live-dot running" style="background:var(--accent-optical);"></span>';
+    } else if (task.status === "paused") {
+      statusLabel = "已暂停（进度保留）";
+      dotHtml = '<span class="live-dot" style="background:var(--accent-amber);"></span>';
+    } else if (task.status === "done") {
+      statusLabel = "VERIFIED_PASS";
+      dotHtml = '<span style="color:var(--accent-laser);font-weight:700;">✓</span>';
+    } else if (task.status === "failed") statusLabel = "执行失败";
+    else if (task.status === "cancelled") statusLabel = "已取消";
+
+    const estFps = task.fps > 0 ? task.fps : (model.estTotalFps / Math.max(1, model.effLanes)) * assigned;
+    let etaVal = "ETA --:--:--";
+    if (task.status === "done") etaVal = "已完成";
+    else if (task.status === "paused") etaVal = "已暂停";
+    else if (task.status === "cancelled" || task.status === "failed") etaVal = "--:--:--";
+    else if (task.etaSec > 0) etaVal = "ETA " + fmtHMS(task.etaSec);
+    else if (task.status === "running" || task.status === "verifying") etaVal = "计算中…";
+    else if (task.frames > 0) etaVal = "预估 " + fmtHMS(task.frames / Math.max(0.5, estFps));
+
+    row.className = `task-row status-${task.status}`;
+    const seqText = task.status === "done" ? "✓ DONE" : (task.status === "draft" ? "+ NEW" : (task.status === "paused" ? "⏸ #" + String(idx + 1).padStart(2, "0") : "#" + String(idx + 1).padStart(2, "0")));
+    row.querySelector(".task-seq-tag").textContent = seqText;
+    row.querySelector(".drive-tag").textContent = `${drive}${task.frames > 0 ? ` · ${task.frames.toLocaleString()} 帧 · ${task.sizeGiB.toFixed(1)} GiB` : " · 待选择"}`;
+    row.querySelector(".est-gib-lbl").textContent = task.sizeGiB > 0 ? `预计 ~${(task.sizeGiB * 0.405).toFixed(1)} GiB` : "未扫描";
+    row.querySelector(".task-status-line").innerHTML = `${dotHtml}<span>${escapeHtml(statusLabel)}</span>`;
+    row.querySelector(".task-eta-val").textContent = etaVal;
+    row.querySelector(".task-rate-sub").innerHTML = task.status === "paused"
+      ? `${task.progress.toFixed(1)}% · 冻结中`
+      : (task.fps > 0
+        ? `${task.progress.toFixed(1)}% · ${task.fps.toFixed(1)}<span class="unit">fps</span>`
+        : (task.frames > 0 ? `${task.progress.toFixed(1)}%` : "待扫描"));
+    row.querySelector(".progress-fill").style.width = `${task.progress.toFixed(1)}%`;
+    row.querySelector(".task-frames-strip").innerHTML = `${task.doneFrames.toLocaleString()} / ${task.frames.toLocaleString()}<span class="unit">frames</span>`;
+
+    const dstLblEl = row.querySelector(".dst-root-label");
+    if (dstLblEl) dstLblEl.textContent = getTaskDestLabel(task);
+
+    const laneHint = row.querySelector(".task-lane-hint");
+    if (laneHint) {
+      laneHint.innerHTML = task.intraParallel
+        ? `<span style="color:var(--accent-laser);">只读分段 ×${Math.max(1, assigned)} 路 · 无损 -c copy 拼合</span>`
+        : `<span>单路顺序读取（1 Worker）</span>`;
+    }
+    syncTaskActionButtons(row, task);
+
+    let errEl = row.querySelector(".task-error-banner");
+    if (task.error) {
+      if (!errEl) {
+        errEl = document.createElement("div");
+        errEl.className = "task-error-banner mono";
+        row.appendChild(errEl);
+      }
+      errEl.textContent = task.error;
+    } else if (errEl) {
+      errEl.remove();
+    }
+  }
+
+  async function scanTaskSource(task) {
+    if (!task.src.trim()) return;
+    try {
+      const info = await apiFetch("/api/scan-source", {
+        method: "POST",
+        body: JSON.stringify({ path: task.src.trim() }),
+      });
+      // Guard against async race: user may have already enqueued this draft while scan was in flight
+      if (!isTaskEditable(task)) return;
+      task.src = info.path;
+      task.frames = info.num_frames;
+      task.sizeGiB = info.est_size_gib;
+      task.scanned = true;
+      resetTaskProgress(task);
+      const row = document.querySelector(`.task-row[data-tid="${CSS.escape(task.id)}"]`);
+      if (row) {
+        const si = row.querySelector(".src-input");
+        if (document.activeElement !== si) si.value = task.src;
+        if (task.customName === null) {
+          const ti = row.querySelector(".target-name-input");
+          if (document.activeElement !== ti) ti.value = getAutoTargetName(task);
+        }
+        updateTaskRowInPlace(row, task, state.tasks.indexOf(task), estimateModel());
+        updateTelemetry();
+      } else {
+        renderQueue();
+      }
+    } catch (err) {
+      task.scanned = false;
+      task.frames = 0;
+      task.sizeGiB = 0;
+      showToast(err.message, true);
+      updateTelemetry();
+    }
+  }
+
+  function renderQueue() {
+    const list = $("queueList");
+    list.innerHTML = "";
+    const model = estimateModel();
+
+    state.tasks.forEach((task, idx) => {
+      const row = document.createElement("div");
+      row.className = `task-row status-${task.status}`;
+      row.dataset.tid = task.id;
+      const isCustom = task.customName !== null && task.customName.trim() !== "";
+      const targetName = getEffectiveTargetName(task);
+      const editable = isTaskEditable(task);
+      const locked = !editable;
+      const canRemove = editable && (task.status === "draft" || state.tasks.length > 1);
+      const dstLabel = getTaskDestLabel(task);
+
+      row.innerHTML = `
+        <div class="task-head-bar">
+          <div class="task-head-left">
+            <span class="task-seq-tag mono"></span>
+            <button class="intra-toggle-btn ${task.intraParallel ? "on" : ""}" type="button" ${locked ? "disabled" : ""}
+              title="只读切分互不重叠帧区间给多进程编码，最后用 FFV1 -g 1 无损 -c copy 拼合并全量校验，零文件损坏风险">
+              <span class="intra-switch-pill"></span>
+              <span>单目录多进程并发 · ${task.intraParallel ? "开" : "关"}</span>
+            </button>
+          </div>
+          <div class="task-head-right mono">
+            <span class="task-lane-hint"></span>
+            <div class="task-ctrl-btns"></div>
+          </div>
+        </div>
+
+        <div class="task-grid">
+          <div class="col-block">
+            <div class="col-label">
+              <span>源文件夹（只读）</span>
+              <span class="drive-tag"></span>
+            </div>
+            <div class="path-input-wrap">
+              <input class="path-input src-input" placeholder="点击右侧浏览或粘贴源文件夹路径…" spellcheck="false" ${locked ? "readonly" : ""} />
+              <button class="btn-browse btn-pick-src" type="button" ${locked ? "disabled" : ""}>浏览…</button>
+            </div>
+          </div>
+
+          <div class="arrow-sep" aria-hidden="true">→</div>
+
+          <div class="col-block">
+            <div class="col-label">
+              <span class="dst-root-label">${escapeHtml(dstLabel)}</span>
+              <span class="mono est-gib-lbl" style="font-size:10.5px;"></span>
+            </div>
+            <div class="target-box">
+              <input class="target-name-input" placeholder="自动基于源文件夹生成…" spellcheck="false" ${locked ? "readonly" : ""} />
+              <span class="mode-tag ${isCustom ? "custom" : "auto"}">${isCustom ? "CUSTOM" : "AUTO"}</span>
+              <button class="btn-reset-name" type="button" title="恢复自动命名" style="${isCustom && !locked ? "" : "display:none;"}">↺</button>
+            </div>
+          </div>
+
+          <div class="task-eta-col">
+            <div class="task-status-line"></div>
+            <div class="task-eta-val mono"></div>
+            <div class="task-rate-sub mono"></div>
+          </div>
+
+          <button class="btn-remove" type="button" title="${task.status === "draft" ? "放弃该草稿" : "移除任务"}" ${!canRemove ? "disabled style='opacity:0.3;cursor:not-allowed;'" : ""}>✕</button>
+        </div>
+
+        <div class="task-progress-footer">
+          <div class="progress-track"><div class="progress-fill"></div></div>
+          <div class="task-meta-strip mono"><span class="task-frames-strip"></span></div>
+        </div>
+      `;
+
+      updateTaskRowInPlace(row, task, idx, model);
+
+      const srcInput = row.querySelector(".src-input");
+      srcInput.value = task.src;
+      const tgtInput = row.querySelector(".target-name-input");
+      tgtInput.value = targetName;
+      const btnRst = row.querySelector(".btn-reset-name");
+
+      if (!locked) {
+        row.querySelector(".intra-toggle-btn").addEventListener("click", () => {
+          state.userEditedQueue = true;
+          task.intraParallel = !task.intraParallel;
+          renderQueue();
+        });
+
+        srcInput.addEventListener("input", (e) => {
+          state.userEditedQueue = true;
+          task.src = e.target.value;
+          resetTaskProgress(task);
+          if (task.customName === null) tgtInput.value = getAutoTargetName(task);
+          updateTaskRowInPlace(row, task, idx, estimateModel());
+          updateTelemetry();
+        });
+        srcInput.addEventListener("blur", () => {
+          if (task.src.trim()) scanTaskSource(task);
+        });
+
+        const btnPickSrc = row.querySelector(".btn-pick-src");
+        btnPickSrc.addEventListener("click", async () => {
+          btnPickSrc.disabled = true;
+          try {
+            const res = await apiFetch("/api/browse-folder", {
+              method: "POST",
+              body: JSON.stringify({ title: "选择 PIV 原始图像源文件夹", initial_dir: task.src }),
+            });
+            if (res.path) {
+              state.userEditedQueue = true;
+              task.src = res.path;
+              await scanTaskSource(task);
+            }
+          } catch (err) {
+            showToast(err.message, true);
+          } finally {
+            btnPickSrc.disabled = false;
+          }
+        });
+
+        tgtInput.addEventListener("input", (e) => {
+          state.userEditedQueue = true;
+          const val = e.target.value;
+          if (INVALID_NAME_RE.test(val)) {
+            showToast("目标文件夹名不可包含路径分隔符或特殊字符（如 \\ / : * ? \" < > |）", true);
+          }
+          const clean = val.trim();
+          const autoName = getAutoTargetName(task);
+          task.customName = (!clean || clean === autoName) ? null : clean;
+          resetTaskProgress(task);
+          const customNow = task.customName !== null;
+          const tag = row.querySelector(".mode-tag");
+          tag.textContent = customNow ? "CUSTOM" : "AUTO";
+          tag.className = `mode-tag ${customNow ? "custom" : "auto"}`;
+          btnRst.style.display = customNow ? "" : "none";
+        });
+        tgtInput.addEventListener("blur", () => {
+          if (!tgtInput.value.trim()) {
+            task.customName = null;
+            tgtInput.value = getAutoTargetName(task);
+            const tag = row.querySelector(".mode-tag");
+            tag.textContent = "AUTO";
+            tag.className = "mode-tag auto";
+            btnRst.style.display = "none";
+          }
+        });
+
+        btnRst.addEventListener("click", () => {
+          task.customName = null;
+          tgtInput.value = getAutoTargetName(task);
+          const tag = row.querySelector(".mode-tag");
+          tag.textContent = "AUTO";
+          tag.className = "mode-tag auto";
+          btnRst.style.display = "none";
+        });
+
+        row.querySelector(".btn-remove").addEventListener("click", () => {
+          if (task.status !== "draft" && state.tasks.length <= 1) return;
+          state.userEditedQueue = true;
+          state.tasks = state.tasks.filter((t) => t.id !== task.id);
+          renderQueue();
+        });
+      }
+
+      list.appendChild(row);
+    });
+
+    updateTelemetry();
+  }
+
+  function updateTelemetry() {
+    const model = estimateModel();
+    const countedTasks = state.tasks.filter((t) => t.status !== "draft");
+    const totalFrames = countedTasks.reduce((a, t) => a + t.frames, 0);
+    const doneFrames = countedTasks.reduce((a, t) => a + t.doneFrames, 0);
+    const totalGiB = countedTasks.reduce((a, t) => a + t.sizeGiB, 0);
+    const avgMiBPerFrame = totalFrames > 0 ? (totalGiB * 1024) / totalFrames : 12.52;
+
+    const activeTasks = countedTasks.filter((t) => t.status === "running" || t.status === "verifying");
+    const pausedTasks = countedTasks.filter((t) => t.status === "paused");
+    const pausedLanes = pausedTasks.reduce((a, t) => a + (t.assignedWorkers || 0), 0);
+    const encodingFps = countedTasks.filter((t) => t.status === "running").reduce((a, t) => a + (t.fps || 0), 0);
+    const liveFps = activeTasks.reduce((a, t) => a + (t.fps || 0), 0);
+    const displayFps = state.backendRunning && liveFps > 0 ? liveFps : model.estTotalFps;
+    const queueRateFps = encodingFps > 0 ? encodingFps : model.estTotalFps;
+
+    const liveEta = activeTasks.reduce((maxE, t) => Math.max(maxE, t.etaSec || 0), 0);
+    const queuedFrames = countedTasks
+      .filter((t) => t.status === "queued" || t.status === "idle")
+      .reduce((a, t) => a + t.frames, 0);
+    const allPaused = state.backendRunning && activeTasks.length === 0 && pausedTasks.length > 0 && (queuedFrames === 0 || pausedLanes >= state.workers);
+    const hasRunningWithoutEta = state.backendRunning && activeTasks.length > 0 && liveEta <= 0;
+    const totalEta = state.backendRunning
+      ? liveEta + (queuedFrames / Math.max(0.5, queueRateFps))
+      : (totalFrames > 0 ? totalFrames / Math.max(0.5, model.estTotalFps) : 0);
+
+    const pct = totalFrames > 0 ? (doneFrames / totalFrames) * 100 : 0;
+    const estOutGiB = totalGiB * 0.41;
+
+    const draftCount = state.tasks.length - countedTasks.length;
+    $("queueCountPill").textContent = `${countedTasks.length} 个文件夹${draftCount > 0 ? ` (+${draftCount} 草稿)` : ""} · 共 ${totalFrames.toLocaleString()} 帧 · ${totalGiB.toFixed(1)} GiB`;
+    $("globalEtaValue").textContent = allPaused
+      ? "已暂停"
+      : (hasRunningWithoutEta ? "计算中…" : (totalFrames > 0 ? fmtHMS(totalEta) : "--:--:--"));
+    $("globalFinishClock").textContent = allPaused
+      ? (queuedFrames > 0
+        ? `通道已被暂停任务占用 · 恢复或停止暂停任务以继续排队 (${pct.toFixed(1)}%)`
+        : `所有活跃任务已暂停 · 点击任务卡片「继续」恢复 (${pct.toFixed(1)}%)`)
+      : (hasRunningWithoutEta
+        ? `正在初始化编码管道 · 总进度 ${pct.toFixed(1)}%`
+        : (totalFrames > 0 ? `${fmtWallFinish(totalEta)} · 总进度 ${pct.toFixed(1)}%${pausedTasks.length > 0 ? ` · ${pausedTasks.length} 暂停` : ""}` : "请先选择源文件夹"));
+    $("globalThroughput").innerHTML = allPaused
+      ? `0.0<span class="unit">fps</span> · 进程树已冻结`
+      : (totalFrames > 0
+        ? `${displayFps.toFixed(1)}<span class="unit">fps</span> · ${(displayFps * avgMiBPerFrame).toFixed(0)}<span class="unit">MiB/s</span>`
+        : "--");
+    $("globalSpaceEst").innerHTML = totalGiB > 0
+      ? `${totalGiB.toFixed(1)} → ~${estOutGiB.toFixed(1)}<span class="unit">GiB</span> (-59%)`
+      : "--";
+
+    // Lock only batch-level encoder parameters while running; keep add-folder & dest-root editable for live append!
+    const locked = state.backendRunning;
+    ["advPixFmt", "advChunkMode", "advProxy", "chkResume", "chkOverwrite", "customWorkersInput"].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = locked;
+    });
+    $("workerSegCtrl").querySelectorAll(".seg-btn").forEach((b) => { b.disabled = locked; });
+    $("btnAddFolderTop").textContent = locked ? "+ 追加源文件夹" : "+ 选择源文件夹";
+    $("addSlotLabel").textContent = locked
+      ? "运行中动态追加新文件夹到队列（填写后点击「+ 加入运行队列」，不中断当前任务）"
+      : "点击添加下一个待压缩的源文件夹（支持手动输入或浏览选择，自动派生目标文件夹名）";
+
+    // Worker dots
+    const dotsWrap = $("workerDots");
+    const busyLanes = activeTasks.reduce((a, t) => a + (t.assignedWorkers || 1), 0);
+    const displaySlots = Math.min(8, Math.max(4, state.workers));
+    const busySlots = state.backendRunning ? Math.min(displaySlots, Math.ceil((busyLanes / Math.max(1, state.workers)) * displaySlots)) : 0;
+    const armedSlots = Math.min(displaySlots, state.workers);
+    let dHtml = "";
+    for (let i = 0; i < displaySlots; i++) {
+      let cls = "w-dot";
+      if (state.backendRunning && i < busySlots) cls += " busy";
+      else if (i < armedSlots) cls += " armed";
+      dHtml += `<span class="${cls}"></span>`;
+    }
+    if (state.workers > 4) dHtml += `<span class="worker-dots-label mono">${busyLanes}/${state.workers} 路</span>`;
+    dotsWrap.innerHTML = dHtml;
+
+    const guard = $("ioGuardrailText");
+    if (model.sameDriveRW.length > 0 && state.workers === 1) {
+      const rwNames = model.sameDriveRW.map((d) => escapeHtml(d)).join("、");
+      guard.className = "io-guardrail warn";
+      guard.innerHTML = `<span>▲</span><span>同盘读写：${rwNames}（源与目标在同一磁盘，建议跨盘归档以提升速度）</span>`;
+    } else if (state.workers === 1) {
+      guard.className = "io-guardrail ok";
+      guard.innerHTML = `<span>●</span><span>单路顺序执行 · 零磁盘寻道争用</span>`;
+    } else if (model.crowdedDrives.length > 0 || model.sameDriveRW.length > 0) {
+      const parts = model.crowdedDrives.map(([d, c]) => `${escapeHtml(d)} (${c}路)`);
+      if (model.sameDriveRW.length > 0) parts.push(`同盘读写 ${model.sameDriveRW.map((d) => escapeHtml(d)).join("、")}`);
+      guard.className = "io-guardrail warn";
+      guard.innerHTML = `<span>▲</span><span>同盘并发：${parts.join("、")}（机械/USB盘建议关单目录并发用 1 路顺序写，NVMe SSD 可开高并发）</span>`;
+    } else {
+      guard.className = "io-guardrail ok";
+      guard.innerHTML = `<span>●</span><span>${state.workers} 路并行就绪（支持运行中追加新任务与单任务暂停/停止）</span>`;
+    }
+
+    $("packLiveDot").className = (state.backendRunning && !allPaused) ? "live-dot running" : "live-dot";
+    $("packCardSummary").textContent = state.backendRunning
+      ? (allPaused ? `已暂停 (${pausedTasks.length}) · ${pct.toFixed(0)}%` : `${busyLanes} 路运行中${pausedTasks.length ? ` · ${pausedTasks.length} 暂停` : ""} · ${pct.toFixed(0)}%`)
+      : `${countedTasks.length} 任务 · ${state.workers} 路并行`;
+    $("packCardEtaMini").textContent = allPaused ? "已暂停" : (totalFrames > 0 ? `总 ETA ${fmtHMS(totalEta)}` : "预估总耗时 --:--:--");
+
+    const btn = $("btnStartPack");
+    btn.classList.toggle("danger", state.backendRunning);
+    $("btnStartLabel").textContent = state.backendRunning ? "停止全部归档" : "开始归档压缩";
+  }
+
+  function setWorkersCount(val) {
+    const clamped = Math.max(1, Math.min(32, Math.round(Number(val) || 1)));
+    state.workers = clamped;
+    $("customWorkersInput").value = clamped;
+    const isPreset = [1, 2, 3, 4].includes(clamped);
+    $("workerSegCtrl").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.workers) === clamped));
+    $("customWorkersWrap").classList.toggle("active", !isPreset);
+    renderQueue();
+  }
+
+  /* ---- Module 2: Extract & Verify ---- */
+  function syncExtractControls() {
+    const info = state.archiveInfo;
+    if (!info) return;
+    const maxF = info.num_frames;
+    state.extractStart = Math.max(0, Math.min(state.extractStart, maxF - 1));
+    state.extractEnd = Math.max(state.extractStart + 1, Math.min(state.extractEnd, maxF));
+    const count = state.extractEnd - state.extractStart;
+
+    $("rangeStart").max = String(Math.max(0, maxF - 1));
+    $("rangeEnd").max = String(maxF);
+    $("rangeStart").value = String(state.extractStart);
+    $("rangeEnd").value = String(state.extractEnd);
+    $("inputStart").max = String(Math.max(0, maxF - 1));
+    $("inputEnd").max = String(maxF);
+    $("inputStart").value = String(state.extractStart);
+    $("inputEnd").value = String(state.extractEnd);
+    $("inputCountReadonly").value = count.toLocaleString();
+
+    const pL = (state.extractStart / maxF) * 100;
+    const pR = (state.extractEnd / maxF) * 100;
+    $("sliderTrackActive").style.left = `${pL}%`;
+    $("sliderTrackActive").style.width = `${Math.max(0.6, pR - pL)}%`;
+
+    $("lblRangeStart").textContent = state.extractStart.toLocaleString();
+    $("lblRangeEnd").textContent = state.extractEnd.toLocaleString();
+    $("lblRangeCount").textContent = `${count.toLocaleString()} 帧`;
+    $("lblRangeTime").textContent = `${fmtHMS(state.extractStart / info.fps)} → ${fmtHMS(state.extractEnd / info.fps)}`;
+
+    const sizeGiB = (count * info.bytes_per_frame) / (1024 ** 3);
+    const estEta = count / 13.5;
+    $("lblExtractSize").innerHTML = `${sizeGiB.toFixed(2)}<span class="unit">GiB</span>`;
+    $("lblExtractEtaPreview").textContent = fmtHMS(estEta);
+    $("extractCardSub").textContent = `选区 ${count.toLocaleString()} 帧 · ${sizeGiB.toFixed(2)} GiB`;
+  }
+
+  async function loadArchiveInfo(pathStr) {
+    if (!pathStr.trim()) return;
+    try {
+      const info = await apiFetch("/api/archive-info", {
+        method: "POST",
+        body: JSON.stringify({ archive: pathStr.trim() }),
+      });
+      state.archiveInfo = info;
+      $("extractArchivePath").value = info.archive_dir;
+      $("specFrames").innerHTML = `${info.num_frames.toLocaleString()}<span class="unit">frames</span>`;
+      $("specGeom").innerHTML = `${info.width}×${info.height}<span class="unit">${info.bits_per_sample}-bit</span>`;
+      $("specFps").innerHTML = `${info.fps.toFixed(4)}<span class="unit">Hz</span>`;
+      $("specDur").textContent = fmtHMS(info.num_frames / Math.max(0.01, info.fps));
+      $("specDrops").innerHTML = `${info.dropped_bcd_count}<span class="unit">drops</span>`;
+      $("specDrops").style.color = info.dropped_bcd_count === 0 ? "var(--accent-laser)" : "var(--accent-amber)";
+      $("specVerified").textContent = info.verified_status;
+      $("specVerified").style.color = info.verified_status === "VERIFIED_PASS" ? "var(--accent-laser)" : "var(--accent-amber)";
+      $("lblTiffFilenames").textContent = info.first_filename ? `${info.first_filename} … ${info.last_filename}` : "--";
+      $("extractCardBadge").textContent = `${info.num_frames.toLocaleString()} 帧 · ${info.fps.toFixed(2)} Hz`;
+
+      const ticks = $("rulerTicks").children;
+      ticks[0].textContent = "0";
+      ticks[1].textContent = Math.round(info.num_frames * 0.25).toLocaleString();
+      ticks[2].textContent = Math.round(info.num_frames * 0.5).toLocaleString();
+      ticks[3].textContent = Math.round(info.num_frames * 0.75).toLocaleString();
+      ticks[4].textContent = info.num_frames.toLocaleString();
+
+      state.extractStart = 0;
+      state.extractEnd = Math.min(1000, info.num_frames);
+      // Reset module-2 status displays when switching to a different archive
+      $("extractProgressBar").style.width = "0%";
+      $("extractLiveEta").textContent = "--:--:--";
+      $("extractLiveFrames").innerHTML = `0 / ${state.extractEnd.toLocaleString()}<span class="unit">frames</span>`;
+      $("extractLiveSpeed").textContent = "--";
+      $("extractRunBadge").textContent = "待命";
+      $("extractMsgBox").style.display = "none";
+      $("verifyErrBox").style.display = "none";
+      $("verifyStepsList").querySelectorAll(".v-step").forEach((el) => {
+        el.className = "v-step";
+        el.lastElementChild.textContent = "待检";
+      });
+      syncExtractControls();
+      showToast(`已载入归档包：${info.num_frames.toLocaleString()} 帧 (${info.fps.toFixed(2)} Hz)`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  /* ---- Poll Backend Real State Every 700ms (with re-entrancy lock & F5 refresh recovery) ---- */
+  async function pollState() {
+    if (pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const snap = await apiFetch("/api/state");
+      $("hostCpuBadge").textContent = `127.0.0.1 安全连接 · ${snap.cpu_count} 逻辑核`;
+
+      const bp = snap.pack;
+      const wasRunning = state.backendRunning;
+      state.backendRunning = bp.running;
+
+      // Sync workers budget from live backend (e.g. after F5 page reload)
+      if (bp.running && bp.workers_budget && state.workers !== bp.workers_budget) {
+        state.workers = bp.workers_budget;
+        $("customWorkersInput").value = bp.workers_budget;
+        const isPreset = [1, 2, 3, 4].includes(bp.workers_budget);
+        $("workerSegCtrl").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.workers) === bp.workers_budget));
+        $("customWorkersWrap").classList.toggle("active", !isPreset);
+      }
+
+      // Rehydrate queue on F5 page reload while ALWAYS preserving local unsaved draft rows
+      const frontendBlank = !state.userEditedQueue && state.tasks.length === 1 && !state.tasks[0].src.trim() && state.tasks[0].status !== "draft";
+      const shouldRehydrate = bp.tasks && bp.tasks.length > 0 && (bp.running || frontendBlank);
+      if (shouldRehydrate) {
+        const localIds = new Set(state.tasks.map((t) => t.id));
+        const missing = bp.tasks.some((bt) => !localIds.has(bt.id));
+        if (frontendBlank || missing) {
+          if (bp.tasks[0].dest_root && !state.destRoot) {
+            state.destRoot = bp.tasks[0].dest_root;
+            $("defaultDestRoot").value = state.destRoot;
+          }
+          const preservedDrafts = state.tasks.filter((t) => t.status === "draft");
+          const mappedBackend = bp.tasks.map((bt) => ({
+            id: bt.id,
+            src: bt.src,
+            frames: bt.frames,
+            sizeGiB: bt.size_gib,
+            scanned: true,
+            customName: bt.target_name === (baseFolderName(bt.src) + state.autoSuffix) ? null : bt.target_name,
+            committedDestRoot: bt.dest_root || "",
+            committedTargetName: bt.target_name || "",
+            intraParallel: bt.intra_parallel,
+            status: bt.status,
+            phase: bt.phase,
+            doneFrames: bt.done_frames,
+            progress: bt.progress,
+            fps: bt.fps,
+            etaSec: bt.eta_sec,
+            assignedWorkers: bt.assigned_workers,
+            error: bt.error || "",
+            logs: bt.logs || [],
+          }));
+          state.tasks = [...mappedBackend, ...preservedDrafts];
+          const rehydLogs = mappedBackend
+            .filter((lt) => lt.logs.length)
+            .map((lt) => `=== [${lt.id}] ${lt.src} ===\n` + lt.logs.join("\n"));
+          if (rehydLogs.length) {
+            $("packLogConsole").textContent = rehydLogs.join("\n\n");
+            $("packLogCount").textContent = `${rehydLogs.join("\n").split("\n").length} 行`;
+          }
+          renderQueue();
+        }
+      }
+
+      if (bp.tasks && bp.tasks.length > 0 && (bp.running || wasRunning)) {
+        const byId = new Map(bp.tasks.map((t) => [t.id, t]));
+        const allLogs = [];
+        const model = estimateModel();
+        state.tasks.forEach((lt, idx) => {
+          if (lt.status === "draft") return;
+          const bt = byId.get(lt.id);
+          if (!bt) return;
+          lt.status = bt.status;
+          lt.phase = bt.phase;
+          lt.doneFrames = bt.done_frames;
+          lt.progress = bt.progress;
+          lt.fps = bt.fps;
+          lt.etaSec = bt.eta_sec;
+          lt.assignedWorkers = bt.assigned_workers;
+          lt.committedDestRoot = bt.dest_root || lt.committedDestRoot || "";
+          lt.committedTargetName = bt.target_name || lt.committedTargetName || "";
+          lt.error = bt.error || "";
+          lt.logs = bt.logs || [];
+          if (lt.logs.length) allLogs.push(`=== [${lt.id}] ${lt.src} ===\n` + lt.logs.join("\n"));
+          const row = document.querySelector(`.task-row[data-tid="${CSS.escape(lt.id)}"]`);
+          if (row) updateTaskRowInPlace(row, lt, idx, model);
+        });
+        $("packLogConsole").textContent = allLogs.join("\n\n") || "暂无输出日志。";
+        $("packLogCount").textContent = `${allLogs.join("\n").split("\n").length} 行`;
+        if (wasRunning && !bp.running) {
+          // Preserve active draft input focus/caret across batch completion unlock
+          const act = document.activeElement;
+          const actRow = act && act.closest ? act.closest(".task-row") : null;
+          const focusSnap = (actRow && (act.classList.contains("src-input") || act.classList.contains("target-name-input")))
+            ? {
+                tid: actRow.dataset.tid,
+                cls: act.classList.contains("src-input") ? ".src-input" : ".target-name-input",
+                selStart: act.selectionStart,
+                selEnd: act.selectionEnd,
+              }
+            : null;
+          state.tasks.forEach((t) => {
+            if (t.status === "draft") { t.status = "idle"; t.phase = "idle"; }
+          });
+          renderQueue(); // Unlock controls cleanly once batch completes
+          if (focusSnap) {
+            const r = document.querySelector(`.task-row[data-tid="${CSS.escape(focusSnap.tid)}"]`);
+            const inp = r ? r.querySelector(focusSnap.cls) : null;
+            if (inp) {
+              inp.focus();
+              try { inp.setSelectionRange(focusSnap.selStart, focusSnap.selEnd); } catch (_e) {}
+            }
+          }
+        } else {
+          updateTelemetry();
+        }
+      }
+
+      // Sync extract state ONLY if it belongs to the currently loaded archive
+      const ex = snap.extract;
+      const curArch = state.archiveInfo ? state.archiveInfo.archive_dir : "";
+      if (ex.status !== "idle" && (!curArch || ex.archive === curArch)) {
+        const pct = ex.total > 0 ? (ex.done / ex.total) * 100 : 0;
+        const avgMiB = state.archiveInfo ? (state.archiveInfo.bytes_per_frame / (1024 * 1024)) : 12.52;
+        $("extractProgressBar").style.width = `${pct.toFixed(1)}%`;
+        $("extractLiveFrames").innerHTML = `${ex.done.toLocaleString()} / ${ex.total.toLocaleString()}<span class="unit">frames</span>`;
+        $("extractLiveSpeed").innerHTML = ex.fps > 0 ? `${ex.fps.toFixed(1)}<span class="unit">fps</span> · ${(ex.fps * avgMiB).toFixed(0)}<span class="unit">MiB/s</span>` : "--";
+        $("extractLiveEta").textContent = ex.running ? fmtHMS(ex.eta_sec) : (ex.status === "done" ? "00:00:00" : "--:--:--");
+        $("extractRunBadge").textContent = ex.running ? "提取并校验 SHA-256 中" : (ex.status === "done" ? "SHA-256 100% 匹配" : ex.status);
+        $("btnRunExtract").disabled = ex.running;
+        $("btnStopExtract").style.display = ex.running ? "inline-flex" : "none";
+        const mb = $("extractMsgBox");
+        if (ex.error) { mb.style.display = "block"; mb.style.color = "var(--accent-rose)"; mb.textContent = ex.error; }
+        else if (ex.message) { mb.style.display = "block"; mb.style.color = "var(--accent-laser)"; mb.textContent = ex.message; }
+      }
+
+      // Sync verify state ONLY if it belongs to the currently loaded archive
+      const vr = snap.verify;
+      if (vr.status !== "idle" && (!curArch || vr.archive === curArch)) {
+        $("btnRunVerify").disabled = vr.running;
+        $("btnStopVerify").style.display = vr.running ? "inline-flex" : "none";
+        const items = $("verifyStepsList").querySelectorAll(".v-step");
+        items.forEach((el, i) => {
+          const st = vr.steps[i] || "idle";
+          const det = vr.step_details[i] || "";
+          el.className = `v-step ${st === "pass" ? "pass" : (st === "running" ? "running" : (st === "failed" ? "failed" : ""))}`;
+          let txt = "待检";
+          if (st === "pass") txt = det ? `PASS (${det})` : "PASS";
+          else if (st === "failed") txt = "FAILED";
+          else if (st === "running") txt = i === 4 && vr.total > 0 ? `${vr.done}/${vr.total} (${vr.fps.toFixed(1)} fps)` : (det ? `检查中 (${det})` : "检查中…");
+          else if (st === "pending") txt = "等待";
+          el.lastElementChild.textContent = txt;
+        });
+        const eb = $("verifyErrBox");
+        if (vr.error) { eb.style.display = "block"; eb.textContent = vr.error; }
+        else eb.style.display = "none";
+      }
+    } catch (_e) {
+      $("hostCpuBadge").textContent = "后端连接中断";
+    } finally {
+      pollInFlight = false;
+    }
+  }
+
+  /* ---- Wire Events ---- */
+  document.querySelectorAll(".module-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const mod = card.dataset.module;
+      state.activeModule = mod;
+      document.querySelectorAll(".module-card").forEach((c) => c.classList.toggle("active", c === card));
+      $("viewPack").classList.toggle("active", mod === "pack");
+      $("viewExtract").classList.toggle("active", mod === "extract");
+      $("telemetryDock").style.display = mod === "pack" ? "block" : "none";
+    });
+  });
+
+  $("btnThemeToggle").addEventListener("click", () => {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", state.theme);
+    $("themeLabel").textContent = state.theme === "dark" ? "暗室模式" : "日光模式";
+  });
+
+  function refreshAllDestLabels() {
+    document.querySelectorAll(".task-row").forEach((row) => {
+      const tid = row.dataset.tid;
+      const t = state.tasks.find((x) => x.id === tid);
+      if (!t) return;
+      const el = row.querySelector(".dst-root-label");
+      if (el) el.textContent = getTaskDestLabel(t);
+    });
+  }
+
+  $("defaultDestRoot").addEventListener("input", (e) => {
+    state.destRoot = e.target.value;
+    refreshAllDestLabels();
+    updateTelemetry();
+  });
+  $("btnPickRoot").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/browse-folder", {
+        method: "POST",
+        body: JSON.stringify({ title: "选择归档默认目标根目录", initial_dir: state.destRoot }),
+      });
+      if (res.path) {
+        state.destRoot = res.path;
+        $("defaultDestRoot").value = res.path;
+        refreshAllDestLabels();
+        updateTelemetry();
+      }
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("autoSuffixSelect").addEventListener("change", (e) => {
+    state.autoSuffix = e.target.value;
+    renderQueue();
+  });
+
+  async function addTaskRow(autoBrowse = false) {
+    const isDraft = state.backendRunning;
+    const t = {
+      id: `t${state.nextId++}_${Math.random().toString(36).slice(2, 6)}`,
+      src: "", frames: 0, sizeGiB: 0, scanned: false, customName: null,
+      committedDestRoot: "", committedTargetName: "",
+      intraParallel: false,
+      status: isDraft ? "draft" : "idle",
+      phase: isDraft ? "draft" : "idle",
+      doneFrames: 0,
+      progress: 0, fps: 0, etaSec: 0, assignedWorkers: 0, error: "", logs: [],
+    };
+    state.userEditedQueue = true;
+    state.tasks.push(t);
+    renderQueue();
+    if (autoBrowse) {
+      try {
+        const res = await apiFetch("/api/browse-folder", {
+          method: "POST",
+          body: JSON.stringify({ title: isDraft ? "选择要动态追加的 PIV 源文件夹" : "选择待压缩的 PIV 源文件夹" }),
+        });
+        if (res.path) {
+          t.src = res.path;
+          await scanTaskSource(t);
+          if (t.status === "draft") {
+            showToast("已扫描完成，确认目标名后点击卡片右上角「+ 加入运行队列」即可入队");
+          }
+        }
+      } catch (err) { showToast(err.message, true); }
+    }
+  }
+  $("btnAddSlot").addEventListener("click", () => addTaskRow(false));
+  $("btnAddFolderTop").addEventListener("click", () => addTaskRow(true));
+
+  $("btnToggleAdvanced").addEventListener("click", () => {
+    const d = $("advancedDrawer");
+    d.classList.toggle("open");
+    $("advChevron").textContent = d.classList.contains("open") ? "▴" : "▾";
+  });
+  $("btnTogglePackLog").addEventListener("click", () => {
+    const d = $("packLogDrawer");
+    d.classList.toggle("open");
+    $("packLogChevron").textContent = d.classList.contains("open") ? "▴" : "▾";
+  });
+  ["advPixFmt", "advChunkMode", "advProxy"].forEach((id) => {
+    $(id).addEventListener("change", () => {
+      const pf = $("advPixFmt").value;
+      const cm = $("advChunkMode").value === "single" ? "单文件母带" : ($("advChunkMode").value === "1h" ? "1h 大卷" : "10k 分卷");
+      const px = $("advProxy").value === "off" ? "关闭预览 MP4" : `单文件预览 MP4 (${$("advProxy").value.toUpperCase()})`;
+      $("advSummaryText").textContent = `${pf} · ${cm} · ${px}`;
+    });
+  });
+
+  $("workerSegCtrl").querySelectorAll(".seg-btn").forEach((b) => {
+    b.addEventListener("click", () => setWorkersCount(Number(b.dataset.workers)));
+  });
+  $("customWorkersInput").addEventListener("input", (e) => {
+    const v = parseInt(e.target.value, 10);
+    if (!isNaN(v) && v >= 1 && v <= 32) {
+      state.workers = v;
+      const isPreset = [1, 2, 3, 4].includes(v);
+      $("workerSegCtrl").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", Number(b.dataset.workers) === v));
+      $("customWorkersWrap").classList.toggle("active", !isPreset);
+      renderQueue();
+    }
+  });
+  $("customWorkersInput").addEventListener("change", (e) => setWorkersCount(e.target.value));
+
+  $("btnStartPack").addEventListener("click", async () => {
+    if (startSubmitting) return;
+    if (state.backendRunning) {
+      if (!confirm("确定要停止正在运行的归档任务并清理未完成的临时文件吗？")) return;
+      startSubmitting = true;
+      $("btnStartPack").disabled = true;
+      try {
+        await apiFetch("/api/pack/stop", { method: "POST", body: "{}" });
+        showToast("已发送停止指令并清理未提交临时文件");
+      } catch (err) { showToast(err.message, true); }
+      finally { startSubmitting = false; $("btnStartPack").disabled = false; }
+      return;
+    }
+
+    const overwrite = $("chkOverwrite").checked;
+    let validTasks = state.tasks.filter((t) => t.src.trim());
+    if (!validTasks.length) {
+      showToast("请先至少选择一个源文件夹！", true);
+      return;
+    }
+    if (!overwrite) {
+      const pending = validTasks.filter((t) => t.status !== "done");
+      if (pending.length > 0) validTasks = pending;
+    }
+    if (!state.destRoot.trim()) {
+      showToast("请先填写或浏览选择「默认目标根目录」！", true);
+      return;
+    }
+    for (const t of validTasks) {
+      const tName = getEffectiveTargetName(t);
+      if (!isValidTargetName(tName)) {
+        showToast(`非法目标文件夹名称：${tName || "(空)"}，请修正后再开始`, true);
+        return;
+      }
+    }
+
+    const payload = {
+      workers: state.workers,
+      dest_root: state.destRoot.trim(),
+      pix_fmt: $("advPixFmt").value,
+      chunk_mode: $("advChunkMode").value,
+      proxy_mode: $("advProxy").value,
+      resume: $("chkResume").checked,
+      overwrite,
+      tasks: validTasks.map((t) => ({
+        id: t.id,
+        src: t.src.trim(),
+        dest_root: state.destRoot.trim(),
+        target_name: getEffectiveTargetName(t),
+        intra_parallel: t.intraParallel,
+      })),
+    };
+    startSubmitting = true;
+    $("btnStartPack").disabled = true;
+    try {
+      await apiFetch("/api/pack/start", { method: "POST", body: JSON.stringify(payload) });
+      // Prune empty blank rows & keep submitted batch aligned with backend so progress/ETA start cleanly
+      const validIds = new Set(validTasks.map((t) => t.id));
+      state.tasks = state.tasks.filter((t) => validIds.has(t.id));
+      validTasks.forEach((t) => {
+        t.committedDestRoot = state.destRoot.trim();
+        t.committedTargetName = getEffectiveTargetName(t);
+        t.status = "queued";
+        t.phase = "queued";
+        t.doneFrames = 0;
+        t.progress = 0;
+        t.fps = 0;
+        t.etaSec = 0;
+        t.error = "";
+        t.logs = [];
+      });
+      state.backendRunning = true;
+      showToast(`已启动真实归档任务（共 ${validTasks.length} 个目录，${state.workers} 路并行）`);
+      renderQueue();
+      pollState();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      startSubmitting = false;
+      $("btnStartPack").disabled = false;
+    }
+  });
+
+  // Module 2 events
+  $("btnPickArchive").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/browse-folder", {
+        method: "POST",
+        body: JSON.stringify({ title: "选择已有 PIV 归档文件夹", initial_dir: $("extractArchivePath").value }),
+      });
+      if (res.path) await loadArchiveInfo(res.path);
+    } catch (err) { showToast(err.message, true); }
+  });
+  $("btnLoadArchive").addEventListener("click", () => loadArchiveInfo($("extractArchivePath").value));
+  $("btnOpenProxy").addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/open-proxy", {
+        method: "POST",
+        body: JSON.stringify({ archive: $("extractArchivePath").value.trim() }),
+      });
+      showToast("已调用系统默认播放器打开 02_preview_proxy.mp4");
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("rangeStart").addEventListener("input", (e) => {
+    state.extractStart = Math.min(Number(e.target.value), state.extractEnd - 1);
+    syncExtractControls();
+  });
+  $("rangeEnd").addEventListener("input", (e) => {
+    state.extractEnd = Math.max(Number(e.target.value), state.extractStart + 1);
+    syncExtractControls();
+  });
+  $("inputStart").addEventListener("change", (e) => {
+    state.extractStart = Math.max(0, Number(e.target.value) || 0);
+    syncExtractControls();
+  });
+  $("inputEnd").addEventListener("change", (e) => {
+    state.extractEnd = Math.max(1, Number(e.target.value) || 1);
+    syncExtractControls();
+  });
+
+  $("presetRow").querySelectorAll(".preset-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      if (!state.archiveInfo) { showToast("请先载入一个归档文件夹", true); return; }
+      const n = state.archiveInfo.num_frames;
+      const k = chip.dataset.kind;
+      if (k === "first100") { state.extractStart = 0; state.extractEnd = Math.min(100, n); }
+      else if (k === "first1000") { state.extractStart = 0; state.extractEnd = Math.min(1000, n); }
+      else if (k === "mid1000") { const s = Math.max(0, Math.floor(n / 2 - 500)); state.extractStart = s; state.extractEnd = Math.min(n, s + 1000); }
+      else if (k === "last500") { state.extractStart = Math.max(0, n - 500); state.extractEnd = n; }
+      else { state.extractStart = 0; state.extractEnd = n; }
+      syncExtractControls();
+    });
+  });
+
+  $("btnPickExtractOut").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/browse-folder", {
+        method: "POST",
+        body: JSON.stringify({ title: "选择提取 TIFF 的输出文件夹", initial_dir: $("extractOutDir").value }),
+      });
+      if (res.path) $("extractOutDir").value = res.path;
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("btnRunExtract").addEventListener("click", async () => {
+    const arch = $("extractArchivePath").value.trim();
+    const out = $("extractOutDir").value.trim();
+    if (!arch || !out) { showToast("请先指定归档目录与提取输出目录", true); return; }
+    try {
+      await apiFetch("/api/extract/start", {
+        method: "POST",
+        body: JSON.stringify({
+          archive: arch,
+          out,
+          start: state.extractStart,
+          end: state.extractEnd,
+          verify_sha: $("chkExtractSha").checked,
+          copy_extra: $("chkExtractExtra").checked,
+        }),
+      });
+      showToast("已启动真实提取与字节级 SHA-256 校验");
+      pollState();
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("btnStopExtract").addEventListener("click", async () => {
+    await apiFetch("/api/extract/stop", { method: "POST", body: "{}" }).catch(() => {});
+    showToast("已停止提取任务");
+  });
+
+  $("btnRunVerify").addEventListener("click", async () => {
+    const arch = $("extractArchivePath").value.trim();
+    if (!arch) { showToast("请先选择归档目录", true); return; }
+    try {
+      await apiFetch("/api/verify/start", { method: "POST", body: JSON.stringify({ archive: arch }) });
+      showToast("已启动冷存储 6 步全链路自检");
+      pollState();
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("btnStopVerify").addEventListener("click", async () => {
+    await apiFetch("/api/verify/stop", { method: "POST", body: "{}" }).catch(() => {});
+    showToast("已停止自检任务");
+  });
+
+  renderQueue();
+  setInterval(pollState, 700);
+  pollState();
+})();
+</script>
+</body>
+</html>
