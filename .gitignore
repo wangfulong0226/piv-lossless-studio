@@ -5,8 +5,9 @@ __pycache__/
 .venv/
 venv/
 
-# Local optional portable FFmpeg binaries
+# Local optional portable FFmpeg binaries & persistent studio logs
 bin/
+studio_logs/
 
 # PIV archives & experimental data (never commit raw or archived experimental imagery)
 *.piv_archive/

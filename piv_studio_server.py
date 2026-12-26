@@ -19,6 +19,7 @@ from collections import deque
 import csv
 import ctypes
 import ctypes.wintypes as wt
+import datetime
 import gzip
 import hmac
 from http import HTTPStatus
@@ -43,6 +44,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 PACK_SCRIPT = SCRIPT_DIR / "piv_archive_pack.py"
 READ_SCRIPT = SCRIPT_DIR / "piv_archive_read.py"
 UI_HTML_PATH = SCRIPT_DIR / "piv_studio_ui.html"
+STUDIO_LOG_DIR = SCRIPT_DIR / "studio_logs"
+STUDIO_HISTORY_LOG = STUDIO_LOG_DIR / "run_history.log"
+_HISTORY_LOG_MAX_BYTES = 10 * 1024 * 1024
+_HISTORY_LOG_LOCK = threading.Lock()
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -290,6 +295,110 @@ def _kill_process_tree(proc: subprocess.Popen[Any] | None) -> None:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
+
+
+def _harvest_ffmpeg_logs(
+    out_dir: Path,
+    max_per_file: int = 4096,
+    max_files: int = 24,
+    max_total_bytes: int = 65536,
+) -> dict[str, str]:
+    """Read non-empty FFmpeg stderr logs from out_dir/03_metadata/logs before temp cleanup removes them."""
+    meta_dir = out_dir / "03_metadata"
+    logs_dir = meta_dir / "logs"
+    collected: dict[str, str] = {}
+    if (
+        out_dir.is_symlink()
+        or meta_dir.is_symlink()
+        or logs_dir.is_symlink()
+        or not logs_dir.is_dir()
+    ):
+        return collected
+    try:
+        out_root = out_dir.resolve()
+        logs_root = logs_dir.resolve()
+        if not is_subpath(logs_root, out_root):
+            return collected
+        total_kept = 0
+        for p in sorted(logs_dir.glob("*.log")):
+            if len(collected) >= max_files or total_kept >= max_total_bytes:
+                break
+            if not p.is_file() or p.is_symlink():
+                continue
+            try:
+                rp = p.resolve()
+                if not is_subpath(rp, logs_root):
+                    continue
+                sz = rp.stat().st_size
+                if sz <= 0:
+                    continue
+                cap = min(max_per_file, max_total_bytes - total_kept)
+                with rp.open("rb") as fh:
+                    if sz > cap:
+                        fh.seek(max(0, sz - cap))
+                        raw = b"...(truncated)...\n" + fh.read(cap)
+                    else:
+                        raw = fh.read(cap)
+                txt = raw.decode("utf-8", errors="replace").strip()
+                if txt:
+                    collected[p.name] = txt
+                    total_kept += len(raw)
+            except OSError:
+                continue
+    except OSError:
+        return collected
+    return collected
+
+
+def _append_run_history(
+    event: str,
+    fields: dict[str, Any],
+    log_tail: list[str] | None = None,
+    ffmpeg_logs: dict[str, str] | None = None,
+) -> None:
+    """
+    Thread-safe, lock-isolated persistent run & error log under SCRIPT_DIR/studio_logs/run_history.log.
+    Never called while holding StudioOrchestrator._lock; guaranteed never to raise into active pipelines.
+    """
+    try:
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        lines = [
+            "================================================================================",
+            f"[{ts}] EVENT: {event}",
+        ]
+        for k, v in fields.items():
+            if isinstance(v, (dict, list)):
+                v_str = json.dumps(v, ensure_ascii=False, default=str)
+            else:
+                v_str = str(v)
+            lines.append(f"  {k}: {v_str}")
+        if log_tail:
+            lines.append(f"  --- stdout/stderr tail (last {len(log_tail)} lines) ---")
+            for ln in log_tail:
+                lines.append(f"    {ln}")
+        if ffmpeg_logs:
+            for fname, content in ffmpeg_logs.items():
+                lines.append(f"  --- ffmpeg stderr ({fname}) ---")
+                for ln in content.splitlines():
+                    lines.append(f"    {ln}")
+        entry = "\n".join(lines) + "\n"
+
+        with _HISTORY_LOG_LOCK:
+            STUDIO_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            if STUDIO_HISTORY_LOG.exists():
+                try:
+                    if STUDIO_HISTORY_LOG.stat().st_size >= _HISTORY_LOG_MAX_BYTES:
+                        prev_log = STUDIO_LOG_DIR / "run_history.prev.log"
+                        os.replace(STUDIO_HISTORY_LOG, prev_log)
+                except OSError:
+                    pass
+            with STUDIO_HISTORY_LOG.open("a", encoding="utf-8", errors="replace", newline="\n") as fh:
+                fh.write(entry)
+    except Exception as exc:
+        try:
+            print(f"[WARN] Failed to write studio history log: {exc}", file=sys.stderr, flush=True)
+        except OSError:
+            pass
 
 
 def _is_completed_archive(out_dir: Path) -> bool:
@@ -802,6 +911,26 @@ class StudioOrchestrator:
             self._pack_thread = th
             th.start()
 
+        _append_run_history(
+            "PACK_BATCH_START",
+            {
+                "run_id": run_id,
+                "workers_budget": workers,
+                "options": opts_snapshot,
+                "task_count": len(validated_tasks),
+                "tasks": [
+                    {
+                        "id": t["id"],
+                        "src": t["src"],
+                        "out": t["out"],
+                        "frames": t["frames"],
+                        "intra_parallel": t["intra_parallel"],
+                    }
+                    for t in validated_tasks
+                ],
+            },
+        )
+
     def add_pack_task(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Dynamically validate and enqueue a new archival task into the live running pack batch."""
         with self._enqueue_lock:
@@ -887,7 +1016,20 @@ class StudioOrchestrator:
 
                 task_dict["logs"].append("[Studio] 运行中动态追加至归档队列")
                 self.pack_tasks.append(task_dict)
-                return self._public_task_view(task_dict)
+                pub_view = self._public_task_view(task_dict)
+
+        _append_run_history(
+            "PACK_TASK_ADDED",
+            {
+                "run_id": run_id,
+                "task_id": pub_view["id"],
+                "src": pub_view["src"],
+                "out": pub_view["out"],
+                "frames": pub_view["frames"],
+                "intra_parallel": pub_view["intra_parallel"],
+            },
+        )
+        return pub_view
 
     def pause_pack_task(self, task_id: str) -> str:
         tid = str(task_id or "").strip()
@@ -1167,6 +1309,8 @@ class StudioOrchestrator:
             cmd.append("--resume")
 
         task_cancel_ev: threading.Event = task["_cancel_event"]
+        t_task0 = time.perf_counter()
+        started_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         proc: subprocess.Popen[str] | None = None
         try:
             if cancel_ev.is_set() or task_cancel_ev.is_set():
@@ -1299,11 +1443,19 @@ class StudioOrchestrator:
                     pass
 
             rc = proc.wait()
+            elapsed_sec = round(time.perf_counter() - t_task0, 2)
             cleanup_needed = False
             out_dir_p = Path(task["out"])
             archive_complete = rc == 0 and _is_completed_archive(out_dir_p)
+            matched_run = False
+            final_status = "unknown"
+            final_error = ""
+            final_done_frames = 0
+            final_progress = 0.0
+            log_tail: list[str] = []
             with self._lock:
                 if self.pack_run_id == run_id:
+                    matched_run = True
                     self._pack_procs.pop(task["id"], None)
                     task["assigned_workers"] = 0
                     if archive_complete:
@@ -1332,16 +1484,66 @@ class StudioOrchestrator:
                         tail = list(task["logs"])[-5:]
                         task["error"] = " | ".join(tail) if tail else f"退出码 {rc}"
                         cleanup_needed = True
+                    final_status = str(task["status"])
+                    final_error = str(task["error"])
+                    final_done_frames = int(task["done_frames"])
+                    final_progress = float(task["progress"])
+                    log_tail = list(task["logs"])[-40:]
+            if matched_run:
+                # Harvest FFmpeg stderr logs BEFORE _cleanup_incomplete_archive_temps removes failed dirs
+                ff_logs = _harvest_ffmpeg_logs(out_dir_p) if final_status != "done" else {}
+                _append_run_history(
+                    f"PACK_TASK_{final_status.upper()}",
+                    {
+                        "run_id": run_id,
+                        "task_id": task["id"],
+                        "status": final_status,
+                        "exit_code": rc,
+                        "started_at": started_str,
+                        "elapsed_sec": elapsed_sec,
+                        "src": task["src"],
+                        "out": task["out"],
+                        "frames": f"{final_done_frames}/{task['frames']} ({final_progress:.1f}%)",
+                        "cmd": " ".join(cmd),
+                        "error": final_error,
+                    },
+                    log_tail=log_tail if final_status != "done" else (log_tail[-6:] if log_tail else None),
+                    ffmpeg_logs=ff_logs or None,
+                )
             if cleanup_needed:
                 _cleanup_incomplete_archive_temps(out_dir_p, preserve_resume=bool(opts["resume"]))
         except Exception as exc:
+            elapsed_sec = round(time.perf_counter() - t_task0, 2)
+            out_dir_p = Path(task["out"])
+            matched_run_exc = False
+            log_tail_exc: list[str] = []
             with self._lock:
                 if self.pack_run_id == run_id:
+                    matched_run_exc = True
                     self._pack_procs.pop(task["id"], None)
                     task["assigned_workers"] = 0
                     task["status"] = "failed"
                     task["phase"] = "failed"
                     task["error"] = str(exc)
+                    log_tail_exc = list(task["logs"])[-40:]
+            if matched_run_exc:
+                ff_logs_exc = _harvest_ffmpeg_logs(out_dir_p)
+                _append_run_history(
+                    "PACK_TASK_EXCEPTION",
+                    {
+                        "run_id": run_id,
+                        "task_id": task["id"],
+                        "status": "failed",
+                        "started_at": started_str,
+                        "elapsed_sec": elapsed_sec,
+                        "src": task["src"],
+                        "out": task["out"],
+                        "cmd": " ".join(cmd),
+                        "error": repr(exc),
+                    },
+                    log_tail=log_tail_exc or None,
+                    ffmpeg_logs=ff_logs_exc or None,
+                )
         finally:
             leftover_handles: list[int] = []
             with self._lock:
@@ -1383,12 +1585,18 @@ class StudioOrchestrator:
             _close_suspended_handles(handles)
             for p in procs:
                 _kill_process_tree(p)
+            scheduler_alive = False
             if th is not None and th.is_alive() and th is not threading.current_thread():
-                th.join(timeout=8)
-            for od in out_dirs_to_clean:
-                if not _is_completed_archive(od):
-                    _cleanup_incomplete_archive_temps(od, preserve_resume=preserve_resume)
+                th.join(timeout=15)
+                scheduler_alive = th.is_alive()
+            if not scheduler_alive:
+                for od in out_dirs_to_clean:
+                    if not _is_completed_archive(od):
+                        _cleanup_incomplete_archive_temps(od, preserve_resume=preserve_resume)
+            stopped_run_id = 0
+            stopped_ids: list[str] = []
             with self._lock:
+                stopped_run_id = self.pack_run_id
                 for t in self.pack_tasks:
                     if t["status"] in ("queued", "running", "verifying", "paused"):
                         if _is_completed_archive(Path(t["out"])):
@@ -1399,12 +1607,18 @@ class StudioOrchestrator:
                         else:
                             t["status"] = "cancelled"
                             t["phase"] = "cancelled"
+                            stopped_ids.append(t["id"])
                         t["fps"] = 0.0
                         t["eta_sec"] = 0.0
                         t["assigned_workers"] = 0
                 self._pack_procs.clear()
                 self._pack_task_threads.clear()
                 self.pack_running = False
+        if stopped_ids:
+            _append_run_history(
+                "PACK_BATCH_STOP",
+                {"run_id": stopped_run_id, "cancelled_task_ids": stopped_ids},
+            )
 
     def start_extract(self, payload: dict[str, Any]) -> None:
         arch = _require_nonempty_path(payload.get("archive"), "归档目录")
@@ -1460,6 +1674,7 @@ class StudioOrchestrator:
                 cmd.append("--no-verify-sha")
             if not copy_extra:
                 cmd.append("--no-copy-extra")
+            t_ext0 = time.perf_counter()
             proc: subprocess.Popen[str] | None = None
             try:
                 if cancel_ev.is_set():
@@ -1508,8 +1723,13 @@ class StudioOrchestrator:
                         pass
 
                 rc = proc.wait()
+                matched_ext = False
+                ext_status = "unknown"
+                ext_err = ""
+                ext_tail: list[str] = []
                 with self._lock:
                     if self.extract_run_id == run_id:
+                        matched_ext = True
                         self._extract_proc = None
                         self.extract_state["running"] = False
                         if cancel_ev.is_set():
@@ -1523,13 +1743,47 @@ class StudioOrchestrator:
                         else:
                             self.extract_state["status"] = "failed"
                             self.extract_state["error"] = " | ".join(list(self.extract_state["logs"])[-4:]) or f"退出码 {rc}"
+                        ext_status = str(self.extract_state["status"])
+                        ext_err = str(self.extract_state["error"])
+                        ext_tail = list(self.extract_state["logs"])[-40:]
+                if matched_ext:
+                    _append_run_history(
+                        f"EXTRACT_{ext_status.upper()}",
+                        {
+                            "run_id": run_id,
+                            "archive": str(arch),
+                            "out": str(out_dir),
+                            "range": f"[{start}, {end})",
+                            "exit_code": rc,
+                            "elapsed_sec": round(time.perf_counter() - t_ext0, 2),
+                            "error": ext_err,
+                        },
+                        log_tail=ext_tail if ext_status != "done" else None,
+                    )
             except Exception as exc:
+                matched_ext_exc = False
+                ext_tail_exc: list[str] = []
                 with self._lock:
                     if self.extract_run_id == run_id:
+                        matched_ext_exc = True
                         self._extract_proc = None
                         self.extract_state["running"] = False
                         self.extract_state["status"] = "failed"
                         self.extract_state["error"] = str(exc)
+                        ext_tail_exc = list(self.extract_state["logs"])[-40:]
+                if matched_ext_exc:
+                    _append_run_history(
+                        "EXTRACT_EXCEPTION",
+                        {
+                            "run_id": run_id,
+                            "archive": str(arch),
+                            "out": str(out_dir),
+                            "range": f"[{start}, {end})",
+                            "elapsed_sec": round(time.perf_counter() - t_ext0, 2),
+                            "error": repr(exc),
+                        },
+                        log_tail=ext_tail_exc or None,
+                    )
             finally:
                 if proc is not None and proc.poll() is None:
                     _kill_process_tree(proc)
@@ -1587,6 +1841,7 @@ class StudioOrchestrator:
                 "--progress-every", "100",
                 "--emit-progress",
             ]
+            t_ver0 = time.perf_counter()
             proc: subprocess.Popen[str] | None = None
             try:
                 if cancel_ev.is_set():
@@ -1639,8 +1894,13 @@ class StudioOrchestrator:
                         pass
 
                 rc = proc.wait()
+                matched_ver = False
+                ver_status = "unknown"
+                ver_err = ""
+                ver_tail: list[str] = []
                 with self._lock:
                     if self.verify_run_id == run_id:
+                        matched_ver = True
                         self._verify_proc = None
                         self.verify_state["running"] = False
                         if cancel_ev.is_set():
@@ -1654,13 +1914,43 @@ class StudioOrchestrator:
                                 if st == "running":
                                     self.verify_state["steps"][i] = "failed"
                             self.verify_state["error"] = " | ".join(list(self.verify_state["logs"])[-4:]) or f"退出码 {rc}"
+                        ver_status = str(self.verify_state["status"])
+                        ver_err = str(self.verify_state["error"])
+                        ver_tail = list(self.verify_state["logs"])[-40:]
+                if matched_ver:
+                    _append_run_history(
+                        f"VERIFY_{ver_status.upper()}",
+                        {
+                            "run_id": run_id,
+                            "archive": str(arch),
+                            "exit_code": rc,
+                            "elapsed_sec": round(time.perf_counter() - t_ver0, 2),
+                            "error": ver_err,
+                        },
+                        log_tail=ver_tail if ver_status != "pass" else None,
+                    )
             except Exception as exc:
+                matched_ver_exc = False
+                ver_tail_exc: list[str] = []
                 with self._lock:
                     if self.verify_run_id == run_id:
+                        matched_ver_exc = True
                         self._verify_proc = None
                         self.verify_state["running"] = False
                         self.verify_state["status"] = "failed"
                         self.verify_state["error"] = str(exc)
+                        ver_tail_exc = list(self.verify_state["logs"])[-40:]
+                if matched_ver_exc:
+                    _append_run_history(
+                        "VERIFY_EXCEPTION",
+                        {
+                            "run_id": run_id,
+                            "archive": str(arch),
+                            "elapsed_sec": round(time.perf_counter() - t_ver0, 2),
+                            "error": repr(exc),
+                        },
+                        log_tail=ver_tail_exc or None,
+                    )
             finally:
                 if proc is not None and proc.poll() is None:
                     _kill_process_tree(proc)
@@ -1891,6 +2181,7 @@ def main() -> None:
     print("============================================================", flush=True)
     print("  PIV Lossless Studio 已启动 (仅本机 127.0.0.1 安全回环)", flush=True)
     print(f"  访问地址: {url}", flush=True)
+    print(f"  运行日志: {STUDIO_HISTORY_LOG}", flush=True)
     print("  按 Ctrl+C 安全停止服务（请勿在任务运行中直接强关窗口）", flush=True)
     print("============================================================", flush=True)
 
