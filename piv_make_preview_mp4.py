@@ -15,6 +15,7 @@ import argparse
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -37,6 +38,7 @@ from piv_archive_pack import (  # noqa: E402
     abort_ffmpeg_encoder,
     build_proxy_lut,
     build_proxy_scale_filter,
+    emit_progress,
     estimate_true_fps,
     finish_ffmpeg_encoder,
     is_subpath,
@@ -210,28 +212,61 @@ def main() -> int:
     parser.add_argument("--fps", type=float, default=0.0, help="Output playback FPS (<=0 uses detected true FPS)")
     parser.add_argument("--max-dim", type=int, default=1280, help="Max output dimension in pixels (default 1280)")
     parser.add_argument("--crf", type=int, default=24, help="libx264 CRF quality (default 24)")
-    parser.add_argument("--preset", default="fast", help="libx264 preset (default fast)")
+    parser.add_argument(
+        "--preset",
+        default="fast",
+        choices=["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        help="libx264 preset (default fast)",
+    )
     parser.add_argument("--gop", type=int, default=30, help="Keyframe interval GOP (default 30)")
     parser.add_argument("--prep-workers", type=int, default=4, help="Parallel TIFF->LUT worker threads (default 4)")
     parser.add_argument("--x264-threads", type=int, default=8, help="FFmpeg libx264 thread cap (default 8)")
     parser.add_argument("--progress-every", type=int, default=500, help="Progress print interval in frames")
+    parser.add_argument("--overwrite", action="store_true", help="Allow overwriting an existing output .mp4 file")
+    parser.add_argument("--emit-progress", action="store_true", help="Emit structured @@PROGRESS JSON lines")
     args = parser.parse_args()
 
-    src_dir = Path(args.src).resolve()
-    out_mp4 = Path(args.out).resolve()
+    raw_src = Path(args.src)
+    raw_out = Path(args.out)
+    if raw_out.is_symlink() or raw_out.parent.is_symlink():
+        raise SystemExit(f"Refusing to write to symlink output or symlink parent directory: {raw_out}")
+
+    src_dir = raw_src.resolve()
+    out_mp4 = raw_out.resolve()
     if not src_dir.is_dir():
         raise SystemExit(f"Source directory does not exist: {src_dir}")
-    if is_subpath(out_mp4, src_dir) or is_subpath(src_dir, out_mp4):
+    if out_mp4.suffix.lower() != ".mp4":
+        raise SystemExit(f"Output path must end with .mp4: {out_mp4}")
+    if is_subpath(out_mp4, src_dir) or is_subpath(src_dir, out_mp4) or is_subpath(out_mp4.parent, src_dir):
         raise SystemExit(f"Refusing to write inside source directory: out={out_mp4}, src={src_dir}")
-    if args.step < 1:
-        raise SystemExit(f"--step must be >= 1, got {args.step}")
+    if out_mp4.parent == Path(out_mp4.parent.anchor):
+        raise SystemExit(f"Refusing to write directly to drive root: {out_mp4}")
+    if out_mp4.exists():
+        if out_mp4.is_dir():
+            raise SystemExit(f"Refusing to overwrite directory: {out_mp4}")
+        if not args.overwrite:
+            raise SystemExit(f"Output MP4 already exists (pass --overwrite to replace): {out_mp4}")
+    if not (1 <= args.step <= 10000):
+        raise SystemExit(f"--step must be in 1..10000, got {args.step}")
+    if not math.isfinite(args.fps) or args.fps < 0 or args.fps > 240:
+        raise SystemExit(f"--fps must be a finite number in 0..240 (0=auto), got {args.fps}")
+    if not (128 <= args.max_dim <= 8192):
+        raise SystemExit(f"--max-dim must be in 128..8192, got {args.max_dim}")
+    if not (0 <= args.crf <= 51):
+        raise SystemExit(f"--crf must be in 0..51, got {args.crf}")
+    if not (1 <= args.gop <= 600):
+        raise SystemExit(f"--gop must be in 1..600, got {args.gop}")
+    prep_workers = max(1, min(16, int(args.prep_workers)))
+    x264_threads = max(1, min(64, int(args.x264_threads)))
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    tmp_mp4 = out_mp4.with_suffix(".tmp.mp4")
-    log_path = out_mp4.with_suffix(".ffmpeg.log")
+    pid = os.getpid()
+    tmp_mp4 = out_mp4.with_name(f".{out_mp4.stem}.{pid}.tmp.mp4")
+    log_path = out_mp4.with_name(f".{out_mp4.stem}.{pid}.ffmpeg.log")
 
     t_start = time.perf_counter()
     print(f"[MP4 Preview] Scanning source (read-only): {src_dir}", flush=True)
+    emit_progress(args.emit_progress, {"phase": "scanning", "done": 0, "total": 0})
     all_paths = scan_tiffs_sorted(src_dir)
     if not all_paths:
         raise SystemExit(f"No .tif/.tiff files found in {src_dir}")
@@ -240,6 +275,12 @@ def main() -> int:
     total_all = len(all_paths)
     total_sel = len(selected_paths)
 
+    emit_progress(args.emit_progress, {
+        "phase": "analyzing",
+        "done": 0,
+        "total": total_sel,
+        "source_frames": total_all,
+    })
     true_fps, fps_src = estimate_true_fps(all_paths)
     out_fps = args.fps if args.fps > 0 else true_fps
 
@@ -251,6 +292,7 @@ def main() -> int:
     lo, hi = compute_lut_bounds_fast(selected_paths, bps)
     proxy_lut = build_proxy_lut(bps, lo, hi)
     scale_filter = build_proxy_scale_filter(args.max_dim)
+    eff_progress_every = max(1, min(args.progress_every, max(1, total_sel // 40)))
 
     speedup = (out_fps / (true_fps / args.step)) if true_fps > 0 else 1.0
     print(f"  Source frames: {total_all} -> Selected: {total_sel} (step={args.step})", flush=True)
@@ -261,6 +303,18 @@ def main() -> int:
         flush=True,
     )
     print(f"  LUT stretch [1.0%, 99.7%]: [{lo:.1f}, {hi:.1f}] -> [0, 255]", flush=True)
+    emit_progress(args.emit_progress, {
+        "phase": "encoding",
+        "done": 0,
+        "total": total_sel,
+        "source_frames": total_all,
+        "fps": 0.0,
+        "eta_sec": 0.0,
+        "true_fps": round(true_fps, 4),
+        "out_fps": round(out_fps, 4),
+        "lut_lo": round(lo, 1),
+        "lut_hi": round(hi, 1),
+    })
 
     cmd = [
         "ffmpeg", "-y", "-v", "error",
@@ -270,7 +324,7 @@ def main() -> int:
         "-vf", scale_filter,
         "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
         "-g", str(args.gop), "-keyint_min", str(args.gop),
-        "-threads", str(max(1, args.x264_threads)),
+        "-threads", str(x264_threads),
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         "-f", "mp4", str(tmp_mp4),
     ]
@@ -305,9 +359,9 @@ def main() -> int:
 
     enc_proc, enc_drainer = start_ffmpeg_encoder(cmd, log_path)
     reader_thread = threading.Thread(target=_reader, name="tiff_reader", daemon=True)
-    pool = ThreadPoolExecutor(max_workers=max(1, args.prep_workers))
+    pool = ThreadPoolExecutor(max_workers=prep_workers)
     inflight: deque[Future[np.ndarray]] = deque()
-    max_inflight = max(2, args.prep_workers * 2)
+    max_inflight = max(2, prep_workers * 2)
 
     t_enc = time.perf_counter()
     written = 0
@@ -321,7 +375,7 @@ def main() -> int:
             img8 = inflight.popleft().result()
             enc_proc.stdin.write(memoryview(img8))
             written += 1
-            if written % max(1, args.progress_every) == 0 or written == total_sel:
+            if written % eff_progress_every == 0 or written == total_sel:
                 el = max(0.05, time.perf_counter() - t_enc)
                 fps_now = written / el
                 eta = (total_sel - written) / fps_now if fps_now > 0 else 0.0
@@ -330,18 +384,30 @@ def main() -> int:
                     f"{fps_now:.2f} fps | ETA {eta:.0f}s",
                     flush=True,
                 )
+                emit_progress(args.emit_progress, {
+                    "phase": "encoding",
+                    "done": written,
+                    "total": total_sel,
+                    "source_frames": total_all,
+                    "fps": round(fps_now, 2),
+                    "eta_sec": round(eta, 1),
+                    "true_fps": round(true_fps, 4),
+                    "out_fps": round(out_fps, 4),
+                })
 
         while not eof_seen or inflight:
             if reader_exc:
                 raise reader_exc[0]
             while not eof_seen and len(inflight) < max_inflight:
                 try:
-                    item = raw_q.get(timeout=0.15)
+                    item = raw_q.get_nowait() if inflight else raw_q.get(timeout=0.15)
                 except queue.Empty:
                     if reader_exc:
                         raise reader_exc[0]
                     if not reader_thread.is_alive():
                         raise RuntimeError("Reader thread terminated unexpectedly")
+                    if inflight:
+                        break
                     continue
                 if item is None:
                     eof_seen = True
@@ -368,9 +434,30 @@ def main() -> int:
             raise RuntimeError(f"Frame count mismatch: wrote {written} != expected {total_sel}")
 
         finish_ffmpeg_encoder(enc_proc, enc_drainer, "standalone_mp4")
+        enc_dt = time.perf_counter() - t_enc
+        print(f"  Encoding finished in {enc_dt:.1f}s ({total_sel / max(0.05, enc_dt):.2f} fps). Verifying with ffprobe...", flush=True)
+        emit_progress(args.emit_progress, {
+            "phase": "verifying",
+            "done": total_sel,
+            "total": total_sel,
+            "source_frames": total_all,
+            "fps": round(total_sel / max(0.05, enc_dt), 2),
+            "eta_sec": 0.0,
+            "true_fps": round(true_fps, 4),
+            "out_fps": round(out_fps, 4),
+        })
+        # Verify temp file BEFORE atomic commit so corrupt/incomplete output never clobbers out_mp4
+        info = probe_mp4(tmp_mp4)
+        st = info["streams"][0]
+        fmt = info["format"]
+        nb_read = int(st.get("nb_read_frames", -1))
+        if nb_read != total_sel:
+            raise RuntimeError(f"ffprobe frame count mismatch: got {nb_read} != expected {total_sel}")
+        if raw_out.is_symlink():
+            raise RuntimeError(f"Refusing to commit to symlink path: {raw_out}")
         os.replace(tmp_mp4, out_mp4)
         log_path.unlink(missing_ok=True)
-    except BaseException:
+    except BaseException as exc:
         abort_event.set()
         abort_ffmpeg_encoder(enc_proc, enc_drainer)
         while True:
@@ -382,23 +469,33 @@ def main() -> int:
             reader_thread.join(timeout=5)
         pool.shutdown(wait=True, cancel_futures=True)
         tmp_mp4.unlink(missing_ok=True)
+        log_path.unlink(missing_ok=True)
+        if reader_exc and isinstance(exc, RuntimeError) and str(exc) == "Aborted":
+            raise reader_exc[0] from exc
         raise
     else:
         if reader_thread.is_alive():
             reader_thread.join(timeout=5)
         pool.shutdown(wait=True)
 
-    enc_dt = time.perf_counter() - t_enc
-    print(f"  Encoding finished in {enc_dt:.1f}s ({total_sel / max(0.05, enc_dt):.2f} fps). Verifying with ffprobe...", flush=True)
-    info = probe_mp4(out_mp4)
-    st = info["streams"][0]
-    fmt = info["format"]
-    nb_read = int(st.get("nb_read_frames", -1))
-    if nb_read != total_sel:
-        raise RuntimeError(f"ffprobe frame count mismatch: got {nb_read} != expected {total_sel}")
     size_mib = int(fmt["size"]) / (1024 ** 2)
     dur_sec = float(fmt["duration"])
     total_dt = time.perf_counter() - t_start
+    emit_progress(args.emit_progress, {
+        "phase": "done",
+        "done": total_sel,
+        "total": total_sel,
+        "source_frames": total_all,
+        "fps": round(total_sel / max(0.05, enc_dt), 2),
+        "eta_sec": 0.0,
+        "true_fps": round(true_fps, 4),
+        "out_fps": round(out_fps, 4),
+        "size_mib": round(size_mib, 2),
+        "duration_sec": round(dur_sec, 2),
+        "out_width": int(st["width"]),
+        "out_height": int(st["height"]),
+        "out_file": str(out_mp4),
+    })
     print(
         f"[DONE - VERIFIED] {out_mp4}\n"
         f"  Codec: {st['codec_name']} ({st['pix_fmt']}) | Resolution: {st['width']}x{st['height']} | "

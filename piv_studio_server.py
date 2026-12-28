@@ -25,6 +25,7 @@ import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -43,6 +44,7 @@ import webbrowser
 SCRIPT_DIR = Path(__file__).resolve().parent
 PACK_SCRIPT = SCRIPT_DIR / "piv_archive_pack.py"
 READ_SCRIPT = SCRIPT_DIR / "piv_archive_read.py"
+PREVIEW_SCRIPT = SCRIPT_DIR / "piv_make_preview_mp4.py"
 UI_HTML_PATH = SCRIPT_DIR / "piv_studio_ui.html"
 STUDIO_LOG_DIR = SCRIPT_DIR / "studio_logs"
 STUDIO_HISTORY_LOG = STUDIO_LOG_DIR / "run_history.log"
@@ -477,6 +479,24 @@ def _validate_target_folder_name(name: str) -> str:
     return clean
 
 
+def _validate_mp4_filename(name: str) -> str:
+    clean = name.strip()
+    if not clean or clean in (".", ".."):
+        raise ValueError("预览 MP4 文件名不能为空或 '.' / '..'")
+    if len(clean) > 200:
+        raise ValueError("预览 MP4 文件名过长（上限 200 字符）")
+    if _WIN_INVALID_CHARS_RE.search(clean) or clean.endswith("."):
+        raise ValueError(f"预览 MP4 文件名包含非法字符或路径分隔符: {clean!r}")
+    if not clean.lower().endswith(".mp4"):
+        clean = clean + ".mp4"
+    stem = clean[:-4]
+    if not stem or stem in (".", "..") or stem.endswith("."):
+        raise ValueError(f"预览 MP4 文件名主干非法: {clean!r}")
+    if stem.split(".")[0].upper() in _WIN_RESERVED_NAMES:
+        raise ValueError(f"预览 MP4 文件名不可使用 Windows 系统保留名: {clean!r}")
+    return clean
+
+
 def _pick_folder_native(title: str = "选择文件夹", initial_dir: str = "") -> str | None:
     """Thread-serialized UTF-8 safe top-most Windows folder picker."""
     if not _BROWSE_LOCK.acquire(blocking=False):
@@ -639,6 +659,37 @@ class StudioOrchestrator:
         self._verify_proc: subprocess.Popen[str] | None = None
         self._verify_thread: threading.Thread | None = None
 
+        # Standalone preview MP4 pipeline state (completely independent from pack/extract/verify)
+        self.preview_run_id = 0
+        self._preview_cancel_event = threading.Event()
+        self.preview_state: dict[str, Any] = {
+            "src": "",
+            "out_dir": "",
+            "filename": "",
+            "out_file": "",
+            "running": False,
+            "status": "idle",
+            "phase": "idle",
+            "done": 0,
+            "total": 0,
+            "source_frames": 0,
+            "fps": 0.0,
+            "eta_sec": 0.0,
+            "true_fps": 0.0,
+            "requested_fps": 30.0,
+            "out_fps": 0.0,
+            "size_mib": 0.0,
+            "duration_sec": 0.0,
+            "step": 6,
+            "max_dim": 1280,
+            "crf": 24,
+            "error": "",
+            "message": "",
+            "logs": deque(maxlen=120),
+        }
+        self._preview_proc: subprocess.Popen[str] | None = None
+        self._preview_thread: threading.Thread | None = None
+
     @staticmethod
     def _public_task_view(t: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -695,6 +746,31 @@ class StudioOrchestrator:
                     "fps": self.verify_state["fps"],
                     "error": self.verify_state["error"],
                     "logs": list(self.verify_state["logs"]),
+                },
+                "preview": {
+                    "src": self.preview_state["src"],
+                    "out_dir": self.preview_state["out_dir"],
+                    "filename": self.preview_state["filename"],
+                    "out_file": self.preview_state["out_file"],
+                    "running": self.preview_state["running"],
+                    "status": self.preview_state["status"],
+                    "phase": self.preview_state["phase"],
+                    "done": self.preview_state["done"],
+                    "total": self.preview_state["total"],
+                    "source_frames": self.preview_state["source_frames"],
+                    "fps": self.preview_state["fps"],
+                    "eta_sec": self.preview_state["eta_sec"],
+                    "true_fps": self.preview_state["true_fps"],
+                    "requested_fps": self.preview_state["requested_fps"],
+                    "out_fps": self.preview_state["out_fps"],
+                    "size_mib": self.preview_state["size_mib"],
+                    "duration_sec": self.preview_state["duration_sec"],
+                    "step": self.preview_state["step"],
+                    "max_dim": self.preview_state["max_dim"],
+                    "crf": self.preview_state["crf"],
+                    "error": self.preview_state["error"],
+                    "message": self.preview_state["message"],
+                    "logs": list(self.preview_state["logs"]),
                 },
             }
 
@@ -1975,10 +2051,351 @@ class StudioOrchestrator:
             self.verify_state["running"] = False
             self.verify_state["status"] = "cancelled"
 
+    def start_preview(self, payload: dict[str, Any]) -> None:
+        if not PREVIEW_SCRIPT.is_file():
+            raise FileNotFoundError(f"缺少独立预览脚本: {PREVIEW_SCRIPT.name}")
+        src_dir = _require_nonempty_path(payload.get("src"), "预览源文件夹")
+        if not src_dir.is_dir():
+            raise FileNotFoundError(f"源文件夹不存在: {src_dir}")
+
+        raw_out_dir_str = str(payload.get("out_dir") or "").strip()
+        if not raw_out_dir_str:
+            raise ValueError("MP4 输出目录不能为空。")
+        raw_out_dir_p = Path(raw_out_dir_str)
+        if raw_out_dir_p.is_symlink():
+            raise ValueError(f"安全拦截：禁止使用符号链接作为 MP4 输出目录 ({raw_out_dir_p})")
+        out_dir = raw_out_dir_p.resolve()
+        if out_dir == Path(out_dir.anchor):
+            raise ValueError(f"安全拦截：禁止直接输出到盘符根目录 ({out_dir})")
+        if is_subpath(out_dir, src_dir) or is_subpath(src_dir, out_dir):
+            raise ValueError("安全拦截：MP4 输出目录不可位于原始数据文件夹内部或包含原始数据文件夹（原始目录严格只读）。")
+        if is_subpath(out_dir, SCRIPT_DIR) or is_subpath(SCRIPT_DIR, out_dir):
+            raise ValueError(f"安全拦截：MP4 输出目录不可与程序目录重叠 ({out_dir})")
+
+        raw_fname = str(payload.get("filename") or "").strip()
+        if not raw_fname:
+            raw_fname = f"{src_dir.name}_preview.mp4"
+        fname = _validate_mp4_filename(raw_fname)
+        raw_out_file = out_dir / fname
+        if raw_out_file.is_symlink():
+            raise ValueError(f"安全拦截：目标文件为符号链接 ({raw_out_file})")
+        out_file = raw_out_file.resolve()
+        if out_file.parent != out_dir or out_file.suffix.lower() != ".mp4":
+            raise ValueError(f"安全拦截：目标文件路径越界 ({out_file})")
+        if out_file.is_dir():
+            raise ValueError(f"安全拦截：目标路径已存在同名目录 ({out_file})")
+
+        overwrite = bool(payload.get("overwrite", False))
+        if out_file.exists() and not overwrite:
+            raise FileExistsError(f"目标文件已存在：{out_file.name}（请改名或勾选「允许覆写同名 MP4」）")
+
+        step = int(payload.get("step", 6))
+        if not (1 <= step <= 1000):
+            raise ValueError("抽帧步长 (step) 必须在 1~1000 之间。")
+        fps = float(payload.get("fps", 30.0))
+        if not math.isfinite(fps) or fps < 0 or fps > 240:
+            raise ValueError("输出帧率 (fps) 必须为 0~240 之间的有限数值（0 表示自动读取原速）。")
+        max_dim = int(payload.get("max_dim", 1280))
+        if not (320 <= max_dim <= 4096):
+            raise ValueError("输出分辨率 (max_dim) 必须在 320~4096 之间。")
+        crf = int(payload.get("crf", 24))
+        if not (12 <= crf <= 35):
+            raise ValueError("编码画质 (CRF) 必须在 12~35 之间。")
+
+        scan = scan_source_folder(str(src_dir))
+        total_src = int(scan["num_frames"])
+        total_sel = (total_src + step - 1) // step
+
+        cancel_ev = threading.Event()
+        run_id = 0
+
+        def _worker(_run_id: int, _cancel_ev: threading.Event) -> None:
+            cmd = [
+                sys.executable, "-u", str(PREVIEW_SCRIPT),
+                "--src", str(src_dir),
+                "--out", str(out_file),
+                "--step", str(step),
+                "--fps", f"{fps:.4f}",
+                "--max-dim", str(max_dim),
+                "--crf", str(crf),
+                "--prep-workers", "4",
+                "--x264-threads", "8",
+                "--progress-every", "50",
+                "--emit-progress",
+            ]
+            if overwrite:
+                cmd.append("--overwrite")
+            t_prev0 = time.perf_counter()
+            proc: subprocess.Popen[str] | None = None
+            child_pid: int | None = None
+            try:
+                if _cancel_ev.is_set():
+                    return
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace", bufsize=1,
+                )
+                child_pid = proc.pid
+                kill_after_lock = False
+                with self._lock:
+                    if self.preview_run_id != _run_id or _cancel_ev.is_set():
+                        kill_after_lock = True
+                    else:
+                        self._preview_proc = proc
+                if kill_after_lock:
+                    _kill_process_tree(proc)
+                    return
+
+                assert proc.stdout is not None
+                try:
+                    for line in proc.stdout:
+                        line = line.rstrip("\r\n")
+                        if not line:
+                            continue
+                        if line.startswith("@@PROGRESS "):
+                            try:
+                                ev = json.loads(line[len("@@PROGRESS "):])
+                                with self._lock:
+                                    if self.preview_run_id != _run_id:
+                                        continue
+                                    ph = str(ev.get("phase", self.preview_state["phase"]))
+                                    self.preview_state["phase"] = ph
+                                    if "done" in ev:
+                                        self.preview_state["done"] = int(ev["done"])
+                                    if "total" in ev and int(ev["total"]) > 0:
+                                        self.preview_state["total"] = int(ev["total"])
+                                    if "source_frames" in ev:
+                                        self.preview_state["source_frames"] = int(ev["source_frames"])
+                                    if "fps" in ev:
+                                        self.preview_state["fps"] = float(ev["fps"])
+                                    if "eta_sec" in ev:
+                                        self.preview_state["eta_sec"] = float(ev["eta_sec"])
+                                    if "true_fps" in ev:
+                                        self.preview_state["true_fps"] = float(ev["true_fps"])
+                                    if "out_fps" in ev:
+                                        self.preview_state["out_fps"] = float(ev["out_fps"])
+                                    if "size_mib" in ev:
+                                        self.preview_state["size_mib"] = float(ev["size_mib"])
+                                    if "duration_sec" in ev:
+                                        self.preview_state["duration_sec"] = float(ev["duration_sec"])
+                            except (json.JSONDecodeError, ValueError, TypeError):
+                                pass
+                        else:
+                            with self._lock:
+                                if self.preview_run_id == _run_id:
+                                    self.preview_state["logs"].append(line[:1000])
+                finally:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+
+                rc = proc.wait()
+                # Perform disk stat OUTSIDE self._lock to avoid blocking polling/other pipelines
+                out_exists = False
+                disk_size_mib = 0.0
+                if rc == 0 and not _cancel_ev.is_set():
+                    try:
+                        if out_file.is_file() and not out_file.is_symlink():
+                            out_exists = True
+                            disk_size_mib = round(out_file.stat().st_size / (1024 ** 2), 2)
+                    except OSError:
+                        out_exists = False
+
+                matched_prev = False
+                prev_status = "unknown"
+                prev_err = ""
+                prev_size_mib = 0.0
+                prev_tail: list[str] = []
+                with self._lock:
+                    if self.preview_run_id == _run_id:
+                        matched_prev = True
+                        self._preview_proc = None
+                        self.preview_state["running"] = False
+                        self.preview_state["eta_sec"] = 0.0
+                        if _cancel_ev.is_set():
+                            self.preview_state["status"] = "cancelled"
+                            self.preview_state["phase"] = "cancelled"
+                        elif rc == 0 and out_exists:
+                            self.preview_state["status"] = "done"
+                            self.preview_state["phase"] = "done"
+                            self.preview_state["done"] = self.preview_state["total"]
+                            sz_mb = self.preview_state["size_mib"] or disk_size_mib
+                            self.preview_state["size_mib"] = sz_mb
+                            dur_s = self.preview_state["duration_sec"]
+                            ofps = self.preview_state["out_fps"]
+                            self.preview_state["message"] = (
+                                f"已完成并经 ffprobe 全帧核验：{out_file.name}（{sz_mb:.1f} MiB · {dur_s:.1f}s @ {ofps:.2f} fps）"
+                            )
+                        else:
+                            self.preview_state["status"] = "failed"
+                            self.preview_state["phase"] = "failed"
+                            self.preview_state["error"] = " | ".join(list(self.preview_state["logs"])[-4:]) or f"退出码 {rc}"
+                        prev_status = str(self.preview_state["status"])
+                        prev_err = str(self.preview_state["error"])
+                        prev_size_mib = float(self.preview_state["size_mib"]) if prev_status == "done" else 0.0
+                        prev_tail = list(self.preview_state["logs"])[-40:]
+
+                if matched_prev:
+                    _append_run_history(
+                        f"PREVIEW_{prev_status.upper()}",
+                        {
+                            "run_id": _run_id,
+                            "src": str(src_dir),
+                            "out_file": str(out_file),
+                            "exit_code": rc,
+                            "elapsed_sec": round(time.perf_counter() - t_prev0, 2),
+                            "size_mib": prev_size_mib,
+                            "error": prev_err,
+                        },
+                        log_tail=prev_tail if prev_status != "done" else None,
+                    )
+            except Exception as exc:
+                matched_exc = False
+                prev_tail_exc: list[str] = []
+                with self._lock:
+                    if self.preview_run_id == _run_id:
+                        matched_exc = True
+                        self._preview_proc = None
+                        self.preview_state["running"] = False
+                        self.preview_state["status"] = "failed"
+                        self.preview_state["phase"] = "failed"
+                        self.preview_state["error"] = str(exc)
+                        prev_tail_exc = list(self.preview_state["logs"])[-40:]
+                if matched_exc:
+                    _append_run_history(
+                        "PREVIEW_EXCEPTION",
+                        {
+                            "run_id": _run_id,
+                            "src": str(src_dir),
+                            "out_file": str(out_file),
+                            "elapsed_sec": round(time.perf_counter() - t_prev0, 2),
+                            "error": repr(exc),
+                        },
+                        log_tail=prev_tail_exc or None,
+                    )
+            finally:
+                if proc is not None and proc.poll() is None:
+                    _kill_process_tree(proc)
+                if child_pid is not None:
+                    for suffix in (f".{out_file.stem}.{child_pid}.tmp.mp4", f".{out_file.stem}.{child_pid}.ffmpeg.log"):
+                        try:
+                            (out_file.parent / suffix).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                with self._lock:
+                    if self.preview_run_id == _run_id:
+                        self.preview_state["running"] = False
+
+        with self._lock:
+            if self.preview_state["running"]:
+                raise RuntimeError("已有独立预览 MP4 导出任务正在运行，请等待完成或先点击停止。")
+            self.preview_run_id += 1
+            run_id = self.preview_run_id
+            self._preview_cancel_event = cancel_ev
+            self.preview_state.update({
+                "src": str(src_dir),
+                "out_dir": str(out_dir),
+                "filename": fname,
+                "out_file": str(out_file),
+                "running": True,
+                "status": "running",
+                "phase": "scanning",
+                "done": 0,
+                "total": total_sel,
+                "source_frames": total_src,
+                "fps": 0.0,
+                "eta_sec": 0.0,
+                "true_fps": 0.0,
+                "requested_fps": fps,
+                "out_fps": fps,
+                "size_mib": 0.0,
+                "duration_sec": 0.0,
+                "step": step,
+                "max_dim": max_dim,
+                "crf": crf,
+                "error": "",
+                "message": "",
+            })
+            self.preview_state["logs"].clear()
+            th = threading.Thread(target=_worker, args=(run_id, cancel_ev), daemon=True)
+            self._preview_thread = th
+            th.start()
+
+        _append_run_history(
+            "PREVIEW_START",
+            {
+                "run_id": run_id,
+                "src": str(src_dir),
+                "out_file": str(out_file),
+                "source_frames": total_src,
+                "selected_frames": total_sel,
+                "step": step,
+                "fps": fps,
+                "max_dim": max_dim,
+                "crf": crf,
+                "overwrite": overwrite,
+            },
+        )
+
+    def stop_preview(self) -> None:
+        with self._lock:
+            self._preview_cancel_event.set()
+            p = self._preview_proc
+            th = self._preview_thread
+            out_file_str = str(self.preview_state.get("out_file") or "")
+            run_id = self.preview_run_id
+            was_running = bool(self.preview_state.get("running"))
+        child_pid = p.pid if p is not None else None
+        _kill_process_tree(p)
+        if th is not None and th.is_alive() and th is not threading.current_thread():
+            th.join(timeout=5)
+        if child_pid is not None and out_file_str:
+            out_p = Path(out_file_str)
+            for suffix in (f".{out_p.stem}.{child_pid}.tmp.mp4", f".{out_p.stem}.{child_pid}.ffmpeg.log"):
+                try:
+                    (out_p.parent / suffix).unlink(missing_ok=True)
+                except OSError:
+                    pass
+        log_stop = False
+        with self._lock:
+            if self.preview_run_id == run_id:
+                self._preview_proc = None
+                self.preview_state["running"] = False
+                if was_running and self.preview_state.get("status") != "done":
+                    self.preview_state["status"] = "cancelled"
+                    self.preview_state["phase"] = "cancelled"
+                    self.preview_state["eta_sec"] = 0.0
+                    log_stop = True
+        if log_stop:
+            _append_run_history("PREVIEW_STOP", {"run_id": run_id, "out_file": out_file_str})
+
+    def open_last_preview(self) -> Path:
+        with self._lock:
+            st = str(self.preview_state.get("status") or "")
+            out_dir_str = str(self.preview_state.get("out_dir") or "")
+            out_str = str(self.preview_state.get("out_file") or "")
+        if st != "done" or not out_str or not out_dir_str:
+            raise FileNotFoundError("尚无已完成的独立预览 MP4 可打开。")
+        raw_dir = Path(out_dir_str)
+        raw_p = Path(out_str)
+        if raw_dir.is_symlink() or raw_p.is_symlink():
+            raise ValueError("安全拦截：禁止打开符号链接目录或符号链接预览文件")
+        expected_dir = raw_dir.resolve()
+        resolved = raw_p.resolve()
+        if resolved.parent != expected_dir or resolved.suffix.lower() != ".mp4" or not resolved.is_file():
+            raise FileNotFoundError(f"未找到合法预览视频文件: {raw_p}")
+        if os.name == "nt":
+            os.startfile(str(resolved))  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", str(resolved)])
+        return resolved
+
     def shutdown_all(self) -> None:
         self.stop_pack_batch()
         self.stop_extract()
         self.stop_verify()
+        self.stop_preview()
 
 
 def make_handler(orchestrator: StudioOrchestrator, session_token: str, bound_port: int) -> type[BaseHTTPRequestHandler]:
@@ -2132,6 +2549,15 @@ def make_handler(orchestrator: StudioOrchestrator, session_token: str, bound_por
                 elif parsed.path == "/api/verify/stop":
                     orchestrator.stop_verify()
                     self._send_json(HTTPStatus.OK, {"ok": True})
+                elif parsed.path == "/api/preview/start":
+                    orchestrator.start_preview(body)
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                elif parsed.path == "/api/preview/stop":
+                    orchestrator.stop_preview()
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                elif parsed.path == "/api/preview/open":
+                    opened = orchestrator.open_last_preview()
+                    self._send_json(HTTPStatus.OK, {"ok": True, "opened": str(opened)})
                 else:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown API endpoint"})
             except BatchNotRunningError as exc:

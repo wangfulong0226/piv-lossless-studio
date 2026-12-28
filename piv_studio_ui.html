@@ -335,6 +335,41 @@
   }
   .advanced-drawer.open .log-console { display: block; }
 
+  /* Standalone Preview MP4 Drawer */
+  .preview-tool-body {
+    display: none; flex-direction: column; gap: 14px;
+    padding: 14px 16px 16px; border-top: 1px solid var(--border-hairline); background: var(--bg-subtle);
+  }
+  .advanced-drawer.open .preview-tool-body { display: flex; }
+  .preview-title-left { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .preview-paths-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .preview-params-grid { display: grid; grid-template-columns: minmax(220px, 1.45fr) repeat(4, minmax(110px, 1fr)); gap: 10px; align-items: end; }
+  .preview-action-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding-top: 4px; border-top: 1px solid var(--border-hairline);
+  }
+  .preview-est-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .preview-est-text { font-size: 11.5px; color: var(--text-secondary); }
+  .preview-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .preview-progress-box {
+    display: none; flex-direction: column; gap: 8px; padding: 11px 13px;
+    border-radius: var(--radius-sm); background: var(--bg-surface); border: 1px solid var(--border-hairline);
+  }
+  .preview-progress-box.visible { display: flex; }
+  .preview-progress-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--text-secondary); flex-wrap: wrap; }
+  .preview-progress-fill { height: 100%; border-radius: 999px; background: var(--accent-optical); width: 0%; transition: width 220ms linear, background var(--transition-fast); }
+  .preview-progress-fill.done { background: var(--accent-laser); }
+  .preview-progress-fill.failed { background: var(--accent-rose); }
+  .preview-mini-log {
+    font-family: var(--font-mono); font-size: 11px; color: var(--text-muted);
+    background: var(--bg-subtle); border: 1px solid var(--border-hairline); border-radius: var(--radius-sm);
+    padding: 7px 10px; max-height: 115px; overflow-y: auto; white-space: pre-wrap; word-break: break-all;
+  }
+  @media (max-width: 1080px) {
+    .preview-paths-grid { grid-template-columns: 1fr; }
+    .preview-params-grid { grid-template-columns: 1fr 1fr; }
+  }
+
   /* Module 2 */
   .archive-nameplate { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
   .nameplate-top { display: flex; align-items: center; gap: 10px; }
@@ -423,6 +458,7 @@
   }
   .btn-primary:hover { background: var(--btn-primary-hover); }
   .btn-primary.optical { background: var(--accent-optical); color: #FFFFFF; }
+  [data-theme="dark"] .btn-primary.optical { color: #04151F; }
   .btn-primary.danger { background: var(--accent-rose); color: #FFFFFF; }
   .btn-secondary {
     height: 38px; padding: 0 13px; border-radius: var(--radius-sm); border: 1px solid var(--border-hairline);
@@ -603,6 +639,119 @@
           <span class="advanced-summary mono"><span id="packLogCount">0 行</span><span id="packLogChevron">▾</span></span>
         </button>
         <div class="log-console" id="packLogConsole">尚未运行归档任务。</div>
+      </div>
+
+      <!-- Standalone Quick Preview MP4 Tool Drawer -->
+      <div class="advanced-drawer" id="previewToolDrawer">
+        <button class="advanced-toggle" id="btnTogglePreviewTool" type="button">
+          <span class="preview-title-left">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polygon points="10 9 15 12 10 15 10 9"></polygon></svg>
+            <span>独立预览 MP4 快速导出（仅出预览视频 · 独立于上方归档队列）</span>
+            <span class="badge-pill optical mono" style="font-size:10px;padding:1px 7px;">独立工具</span>
+          </span>
+          <span class="advanced-summary mono">
+            <span id="previewSummaryText">抽帧 1/6 · 30 fps · 1280px · CRF 24</span>
+            <span id="previewToolChevron">▾</span>
+          </span>
+        </button>
+        <div class="preview-tool-body" id="previewToolBody">
+          <div class="preview-paths-grid">
+            <div class="col-block">
+              <div class="col-label">
+                <span>源图像文件夹（严格只读）</span>
+                <span class="drive-tag" id="previewSrcMeta">待选择</span>
+              </div>
+              <div class="path-input-wrap">
+                <input class="path-input" id="previewSrcPath" placeholder="点击浏览或粘贴包含原始 .tif/.tiff 的文件夹路径..." spellcheck="false" />
+                <button class="btn-browse" id="btnPickPreviewSrc" type="button">浏览…</button>
+              </div>
+            </div>
+            <div class="col-block">
+              <div class="col-label">
+                <span>MP4 输出目录（绝不写入源盘）</span>
+                <span class="drive-tag" id="previewOutDrive">待选择</span>
+              </div>
+              <div class="path-input-wrap">
+                <input class="path-input" id="previewOutDir" placeholder="例如 D:\PIV_Previews（不可位于源文件夹内）" spellcheck="false" />
+                <button class="btn-browse" id="btnPickPreviewOut" type="button">浏览…</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-params-grid">
+            <div class="adv-field">
+              <label class="adv-label">输出文件名 (.mp4)</label>
+              <div class="target-box" style="height:32px;">
+                <input class="target-name-input" id="previewFilenameInput" placeholder="自动基于源文件夹与参数派生..." spellcheck="false" />
+                <span class="mode-tag auto" id="previewNameModeTag">AUTO</span>
+                <button class="btn-reset-name" id="btnResetPreviewName" type="button" title="恢复自动命名" style="display:none;">↺</button>
+              </div>
+            </div>
+            <div class="adv-field">
+              <label class="adv-label">抽帧步长 (step)</label>
+              <select class="select-ctrl mono" id="previewStepSelect">
+                <option value="6" selected>每 6 帧抽 1 帧 (推荐)</option>
+                <option value="1">全部帧 (step=1)</option>
+                <option value="2">每 2 帧抽 1 帧</option>
+                <option value="3">每 3 帧抽 1 帧</option>
+                <option value="10">每 10 帧抽 1 帧</option>
+                <option value="30">每 30 帧抽 1 帧</option>
+              </select>
+            </div>
+            <div class="adv-field">
+              <label class="adv-label">播放帧率 (fps)</label>
+              <select class="select-ctrl mono" id="previewFpsSelect">
+                <option value="30" selected>30 fps (流畅快览)</option>
+                <option value="0">原速 (自动读取相机帧率)</option>
+                <option value="15">15 fps</option>
+                <option value="24">24 fps</option>
+                <option value="60">60 fps (极速浏览)</option>
+              </select>
+            </div>
+            <div class="adv-field">
+              <label class="adv-label">分辨率上限</label>
+              <select class="select-ctrl mono" id="previewMaxDimSelect">
+                <option value="1280" selected>1280px (推荐)</option>
+                <option value="1920">1920px (高清)</option>
+                <option value="2560">2560px (原分辨率)</option>
+              </select>
+            </div>
+            <div class="adv-field">
+              <label class="adv-label">H.264 画质 (CRF)</label>
+              <select class="select-ctrl mono" id="previewCrfSelect">
+                <option value="24" selected>CRF 24 (标准省空间)</option>
+                <option value="20">CRF 20 (高画质)</option>
+                <option value="18">CRF 18 (极高画质)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="preview-action-bar">
+            <div class="preview-est-group">
+              <div class="preview-est-text mono" id="previewEstLine">选择源文件夹后自动计算抽帧数量与成片时长（1.0%–99.7% 自动亮度拉伸，避免 12-bit 画面发黑）</div>
+              <label class="check-item" style="font-size:11.5px;color:var(--text-secondary);">
+                <input type="checkbox" id="chkPreviewOverwrite" /> 允许覆写同名 MP4 文件
+              </label>
+            </div>
+            <div class="preview-btns">
+              <button class="btn-secondary" id="btnOpenPreviewMp4" type="button" style="display:none;height:34px;border-color:var(--accent-optical-border);color:var(--accent-optical);">▶ 打开已生成 MP4</button>
+              <button class="btn-primary danger" id="btnStopPreview" type="button" style="display:none;height:34px;">■ 停止导出</button>
+              <button class="btn-primary optical" id="btnStartPreview" type="button" style="height:34px;">▶ 生成预览 MP4</button>
+            </div>
+          </div>
+
+          <div class="preview-progress-box" id="previewProgressWrap">
+            <div class="preview-progress-head mono">
+              <span id="previewPhaseText">准备中...</span>
+              <span id="previewTelemetryText">0 / 0 frames · -- fps · ETA --:--:--</span>
+            </div>
+            <div class="progress-track" style="height:5px;">
+              <div class="preview-progress-fill" id="previewProgressFill"></div>
+            </div>
+            <div id="previewMsgBox" style="display:none;font-size:11.5px;word-break:break-all;"></div>
+            <div class="preview-mini-log" id="previewLogBox" style="display:none;"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -819,6 +968,7 @@
   const INVALID_NAME_RE = /[<>:"/\\|?*\x00-\x1f]/;
   let pollInFlight = false;
   let startSubmitting = false;
+  let previewSubmitting = false;
 
   const state = {
     theme: "light",
@@ -854,6 +1004,18 @@
     archiveInfo: null,
     extractStart: 0,
     extractEnd: 100,
+    preview: {
+      src: "",
+      outDir: "",
+      customFilename: null,
+      frames: 0,
+      sizeGiB: 0,
+      scanned: false,
+      running: false,
+      status: "idle",
+      hydratedOnce: false,
+      scanSeq: 0,
+    },
   };
 
   function escapeHtml(str) {
@@ -1818,6 +1980,11 @@
         if (vr.error) { eb.style.display = "block"; eb.textContent = vr.error; }
         else eb.style.display = "none";
       }
+
+      // Sync standalone preview MP4 tool card state
+      if (snap.preview) {
+        syncPreviewFromBackend(snap.preview);
+      }
     } catch (_e) {
       $("hostCpuBadge").textContent = "后端连接中断";
     } finally {
@@ -1922,6 +2089,368 @@
     d.classList.toggle("open");
     $("packLogChevron").textContent = d.classList.contains("open") ? "▴" : "▾";
   });
+
+  /* ---- Standalone Preview MP4 Tool Card Logic ---- */
+  function getAutoPreviewFilename() {
+    const base = baseFolderName(state.preview.src);
+    if (!base) return "";
+    const step = Number($("previewStepSelect").value || 6);
+    const fpsVal = Number($("previewFpsSelect").value || 0);
+    const stepTag = step === 1 ? "all" : `step${step}`;
+    const fpsTag = fpsVal > 0 ? `${fpsVal}fps` : "origfps";
+    return `${base}_${stepTag}_${fpsTag}.mp4`;
+  }
+
+  function getEffectivePreviewFilename() {
+    if (state.preview.customFilename !== null && state.preview.customFilename.trim() !== "") {
+      return state.preview.customFilename.trim();
+    }
+    return getAutoPreviewFilename();
+  }
+
+  function updatePreviewFormDisplay() {
+    const step = Number($("previewStepSelect").value || 6);
+    const fpsVal = Number($("previewFpsSelect").value || 0);
+    const maxDim = Number($("previewMaxDimSelect").value || 1280);
+    const crf = Number($("previewCrfSelect").value || 24);
+    const isCustom = state.preview.customFilename !== null && state.preview.customFilename.trim() !== "";
+    const fnInput = $("previewFilenameInput");
+    if (!isCustom && document.activeElement !== fnInput) {
+      fnInput.value = getAutoPreviewFilename();
+    }
+    $("previewNameModeTag").textContent = isCustom ? "CUSTOM" : "AUTO";
+    $("previewNameModeTag").className = `mode-tag ${isCustom ? "custom" : "auto"}`;
+    $("btnResetPreviewName").style.display = isCustom ? "inline-block" : "none";
+
+    const outDirStr = state.preview.outDir.trim();
+    $("previewOutDrive").textContent = outDirStr ? `${extractDrive(outDirStr)} · 目标盘` : "待选择";
+
+    if (state.preview.scanned && state.preview.frames > 0) {
+      const sel = Math.ceil(state.preview.frames / step);
+      const durStr = fpsVal > 0 ? `视频时长 ${fmtHMS(sel / fpsVal)} @ ${fpsVal} fps` : "按原始相机真实帧率播放";
+      $("previewEstLine").textContent = `源目录 ${state.preview.frames.toLocaleString()} 帧 → 预计输出 ${sel.toLocaleString()} 帧 · ${durStr} · 1.0%–99.7% 自动亮度拉伸`;
+    } else {
+      $("previewEstLine").textContent = "选择源文件夹后自动计算抽帧数量与成片时长（1.0%–99.7% 自动亮度拉伸，避免 12-bit 画面发黑）";
+    }
+
+    if (!state.preview.running && state.preview.status === "idle") {
+      const stepLbl = step === 1 ? "全部帧" : `抽帧 1/${step}`;
+      const fpsLbl = fpsVal > 0 ? `${fpsVal} fps` : "原速";
+      $("previewSummaryText").textContent = `${stepLbl} · ${fpsLbl} · ${maxDim}px · CRF ${crf}`;
+    }
+  }
+
+  async function scanPreviewSource() {
+    const src = state.preview.src.trim();
+    const seq = ++state.preview.scanSeq;
+    if (!src) {
+      state.preview.frames = 0;
+      state.preview.sizeGiB = 0;
+      state.preview.scanned = false;
+      $("previewSrcMeta").textContent = "待选择";
+      updatePreviewFormDisplay();
+      return;
+    }
+    $("previewSrcMeta").textContent = `${extractDrive(src)} · 扫描中…`;
+    try {
+      const info = await apiFetch("/api/scan-source", {
+        method: "POST",
+        body: JSON.stringify({ path: src }),
+      });
+      if (seq !== state.preview.scanSeq || state.preview.src.trim() !== src) return;
+      state.preview.frames = info.num_frames;
+      state.preview.sizeGiB = info.est_size_gib;
+      state.preview.scanned = true;
+      $("previewSrcMeta").textContent = `${extractDrive(src)} · ${info.num_frames.toLocaleString()} 帧 · ${info.est_size_gib.toFixed(1)} GiB`;
+      updatePreviewFormDisplay();
+    } catch (err) {
+      if (seq !== state.preview.scanSeq || state.preview.src.trim() !== src) return;
+      state.preview.frames = 0;
+      state.preview.sizeGiB = 0;
+      state.preview.scanned = false;
+      $("previewSrcMeta").textContent = "扫描失败";
+      updatePreviewFormDisplay();
+      showToast(err.message, true);
+    }
+  }
+
+  function setPreviewInputsDisabled(disabled) {
+    [
+      "previewSrcPath", "btnPickPreviewSrc",
+      "previewOutDir", "btnPickPreviewOut",
+      "previewFilenameInput", "btnResetPreviewName",
+      "previewStepSelect", "previewFpsSelect",
+      "previewMaxDimSelect", "previewCrfSelect",
+      "chkPreviewOverwrite",
+    ].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = disabled;
+    });
+  }
+
+  function syncPreviewFromBackend(pv) {
+    const wasRunning = state.preview.running;
+    state.preview.running = !!pv.running;
+    state.preview.status = pv.status || "idle";
+
+    if (!state.preview.hydratedOnce && pv.status !== "idle") {
+      state.preview.hydratedOnce = true;
+      if (pv.src && !$("previewSrcPath").value.trim()) {
+        state.preview.src = pv.src;
+        $("previewSrcPath").value = pv.src;
+        if (pv.source_frames > 0) {
+          state.preview.frames = pv.source_frames;
+          state.preview.scanned = true;
+          $("previewSrcMeta").textContent = `${extractDrive(pv.src)} · ${pv.source_frames.toLocaleString()} 帧`;
+        }
+      }
+      if (pv.out_dir && !$("previewOutDir").value.trim()) {
+        state.preview.outDir = pv.out_dir;
+        $("previewOutDir").value = pv.out_dir;
+      }
+      // Restore numeric params BEFORE filename so AUTO vs CUSTOM detection uses the restored params
+      if (pv.step && $("previewStepSelect").querySelector(`option[value="${pv.step}"]`)) {
+        $("previewStepSelect").value = String(pv.step);
+      }
+      if (pv.requested_fps !== undefined && pv.requested_fps !== null) {
+        const fpsStr = String(Number(pv.requested_fps));
+        const fpsSel = $("previewFpsSelect");
+        if (!fpsSel.querySelector(`option[value="${CSS.escape(fpsStr)}"]`)) {
+          const opt = document.createElement("option");
+          opt.value = fpsStr;
+          opt.textContent = Number(fpsStr) === 0 ? "原速 (自动读取相机帧率)" : `${fpsStr} fps`;
+          fpsSel.appendChild(opt);
+        }
+        fpsSel.value = fpsStr;
+      }
+      if (pv.max_dim && $("previewMaxDimSelect").querySelector(`option[value="${pv.max_dim}"]`)) {
+        $("previewMaxDimSelect").value = String(pv.max_dim);
+      }
+      if (pv.crf && $("previewCrfSelect").querySelector(`option[value="${pv.crf}"]`)) {
+        $("previewCrfSelect").value = String(pv.crf);
+      }
+      if (pv.filename) {
+        const expectedAuto = getAutoPreviewFilename();
+        if (pv.filename === expectedAuto) {
+          state.preview.customFilename = null;
+          $("previewFilenameInput").value = expectedAuto;
+        } else {
+          state.preview.customFilename = pv.filename;
+          $("previewFilenameInput").value = pv.filename;
+        }
+      }
+      if (pv.running) {
+        $("previewToolDrawer").classList.add("open");
+        $("previewToolChevron").textContent = "▴";
+      }
+      updatePreviewFormDisplay();
+    } else if (!state.preview.hydratedOnce) {
+      state.preview.hydratedOnce = true;
+    }
+
+    setPreviewInputsDisabled(!!pv.running || previewSubmitting);
+    $("btnStartPreview").disabled = !!pv.running || previewSubmitting;
+    $("btnStopPreview").style.display = pv.running ? "inline-flex" : "none";
+    $("btnOpenPreviewMp4").style.display = pv.status === "done" ? "inline-flex" : "none";
+
+    const wrap = $("previewProgressWrap");
+    if (pv.status === "idle") {
+      wrap.classList.remove("visible");
+      updatePreviewFormDisplay();
+      return;
+    }
+    wrap.classList.add("visible");
+
+    const pct = pv.total > 0 ? Math.min(100, (pv.done / pv.total) * 100) : (pv.status === "done" ? 100 : 0);
+    const fill = $("previewProgressFill");
+    fill.style.width = `${pct.toFixed(1)}%`;
+    fill.className = `preview-progress-fill ${pv.status === "done" ? "done" : (pv.status === "failed" ? "failed" : "")}`;
+
+    const phaseMap = {
+      scanning: "扫描源目录 TIFF 中…",
+      analyzing: "分析真实帧率与 1%–99.7% 亮度拉伸 LUT…",
+      encoding: "H.264 流式编码中",
+      verifying: "ffprobe 全帧完整性核验中…",
+      done: "✓ 已完成并通过 ffprobe 全帧核验",
+      failed: "✕ 导出失败",
+      cancelled: "已停止导出（已清理临时文件）",
+    };
+    $("previewPhaseText").textContent = phaseMap[pv.phase] || phaseMap[pv.status] || pv.status;
+
+    const fpsTxt = pv.fps > 0 ? `${pv.fps.toFixed(1)} fps` : "-- fps";
+    const etaTxt = pv.running ? (pv.phase === "encoding" && pv.fps > 0 ? fmtHMS(pv.eta_sec) : "计算中…") : (pv.status === "done" ? "00:00:00" : "--:--:--");
+    $("previewTelemetryText").textContent = `${(pv.done || 0).toLocaleString()} / ${(pv.total || 0).toLocaleString()} frames · ${fpsTxt} · ETA ${etaTxt}`;
+
+    if (pv.running) {
+      $("previewSummaryText").textContent = `● ${phaseMap[pv.phase] || "导出中"} ${pct.toFixed(1)}% · ${fpsTxt} · ETA ${etaTxt}`;
+    } else if (pv.status === "done") {
+      $("previewSummaryText").textContent = `✓ 已完成 · ${(pv.size_mib || 0).toFixed(1)} MiB (${(pv.duration_sec || 0).toFixed(0)}s)`;
+    } else if (pv.status === "failed") {
+      $("previewSummaryText").textContent = "✕ 导出失败（展开查看详情）";
+    } else if (pv.status === "cancelled") {
+      $("previewSummaryText").textContent = "■ 已停止导出";
+    }
+
+    const mb = $("previewMsgBox");
+    if (pv.error) {
+      mb.style.display = "block";
+      mb.style.color = "var(--accent-rose)";
+      mb.textContent = pv.error;
+    } else if (pv.message) {
+      mb.style.display = "block";
+      mb.style.color = "var(--accent-laser)";
+      mb.textContent = pv.message;
+    } else {
+      mb.style.display = "none";
+    }
+
+    const lb = $("previewLogBox");
+    if (pv.logs && pv.logs.length > 0) {
+      lb.style.display = "block";
+      const nearBottom = (lb.scrollHeight - lb.scrollTop - lb.clientHeight) < 36;
+      lb.textContent = pv.logs.slice(-40).join("\n");
+      if (nearBottom) lb.scrollTop = lb.scrollHeight;
+    } else {
+      lb.style.display = "none";
+    }
+
+    if (wasRunning && !pv.running) {
+      if (pv.status === "done") showToast(`独立预览 MP4 已生成：${pv.filename}`);
+      else if (pv.status === "failed") showToast("独立预览 MP4 导出失败，请展开查看日志", true);
+    }
+  }
+
+  $("btnTogglePreviewTool").addEventListener("click", () => {
+    const d = $("previewToolDrawer");
+    d.classList.toggle("open");
+    $("previewToolChevron").textContent = d.classList.contains("open") ? "▴" : "▾";
+  });
+
+  $("previewSrcPath").addEventListener("input", (e) => {
+    state.preview.src = e.target.value;
+    state.preview.scanned = false;
+    state.preview.frames = 0;
+    updatePreviewFormDisplay();
+  });
+  $("previewSrcPath").addEventListener("change", () => scanPreviewSource());
+
+  $("btnPickPreviewSrc").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/browse-folder", {
+        method: "POST",
+        body: JSON.stringify({ title: "选择要生成预览 MP4 的 PIV 源文件夹", initial_dir: state.preview.src }),
+      });
+      if (res.path) {
+        state.preview.src = res.path;
+        $("previewSrcPath").value = res.path;
+        updatePreviewFormDisplay();
+        await scanPreviewSource();
+      }
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("previewOutDir").addEventListener("input", (e) => {
+    state.preview.outDir = e.target.value;
+    updatePreviewFormDisplay();
+  });
+  $("btnPickPreviewOut").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/browse-folder", {
+        method: "POST",
+        body: JSON.stringify({ title: "选择预览 MP4 的输出目录", initial_dir: state.preview.outDir || state.destRoot }),
+      });
+      if (res.path) {
+        state.preview.outDir = res.path;
+        $("previewOutDir").value = res.path;
+        updatePreviewFormDisplay();
+      }
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  $("previewFilenameInput").addEventListener("input", (e) => {
+    const v = e.target.value.trim();
+    const autoName = getAutoPreviewFilename();
+    state.preview.customFilename = (!v || v === autoName) ? null : v;
+    const isCustom = state.preview.customFilename !== null;
+    $("previewNameModeTag").textContent = isCustom ? "CUSTOM" : "AUTO";
+    $("previewNameModeTag").className = `mode-tag ${isCustom ? "custom" : "auto"}`;
+    $("btnResetPreviewName").style.display = isCustom ? "inline-block" : "none";
+  });
+  $("previewFilenameInput").addEventListener("blur", () => {
+    if (!state.preview.customFilename) {
+      $("previewFilenameInput").value = getAutoPreviewFilename();
+    }
+  });
+  $("btnResetPreviewName").addEventListener("click", () => {
+    state.preview.customFilename = null;
+    updatePreviewFormDisplay();
+  });
+
+  ["previewStepSelect", "previewFpsSelect", "previewMaxDimSelect", "previewCrfSelect"].forEach((id) => {
+    $(id).addEventListener("change", updatePreviewFormDisplay);
+  });
+
+  $("btnStartPreview").addEventListener("click", async () => {
+    if (previewSubmitting) return;
+    const src = state.preview.src.trim();
+    const outDir = state.preview.outDir.trim();
+    if (!src) { showToast("请先选择或粘贴源图像文件夹！", true); return; }
+    if (!outDir) { showToast("请先选择或粘贴 MP4 输出目录！", true); return; }
+    const fname = getEffectivePreviewFilename();
+    if (!isValidTargetName(fname)) {
+      showToast(`非法 MP4 文件名：${fname || "(空)"}，请修正后再导出`, true);
+      return;
+    }
+    previewSubmitting = true;
+    setPreviewInputsDisabled(true);
+    $("btnStartPreview").disabled = true;
+    try {
+      await apiFetch("/api/preview/start", {
+        method: "POST",
+        body: JSON.stringify({
+          src,
+          out_dir: outDir,
+          filename: fname,
+          step: Number($("previewStepSelect").value || 6),
+          fps: Number($("previewFpsSelect").value || 0),
+          max_dim: Number($("previewMaxDimSelect").value || 1280),
+          crf: Number($("previewCrfSelect").value || 24),
+          overwrite: $("chkPreviewOverwrite").checked,
+        }),
+      });
+      showToast(`已启动独立预览 MP4 导出：${fname}`);
+      await pollState();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      previewSubmitting = false;
+      setPreviewInputsDisabled(state.preview.running);
+      $("btnStartPreview").disabled = state.preview.running;
+    }
+  });
+
+  $("btnStopPreview").addEventListener("click", async () => {
+    if (!confirm("确定停止当前预览 MP4 导出并清理临时文件吗？")) return;
+    $("btnStopPreview").disabled = true;
+    try {
+      await apiFetch("/api/preview/stop", { method: "POST", body: "{}" });
+      showToast("已停止预览 MP4 导出");
+      await pollState();
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      $("btnStopPreview").disabled = false;
+    }
+  });
+
+  $("btnOpenPreviewMp4").addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/preview/open", { method: "POST", body: "{}" });
+      showToast("已调用系统默认播放器打开生成的预览 MP4");
+    } catch (err) { showToast(err.message, true); }
+  });
+
+  updatePreviewFormDisplay();
   ["advPixFmt", "advChunkMode", "advProxy"].forEach((id) => {
     $(id).addEventListener("change", () => {
       const pf = $("advPixFmt").value;

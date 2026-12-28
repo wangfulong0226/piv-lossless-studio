@@ -305,6 +305,7 @@ Write-Host "[4/4] 检查 PIV Lossless Studio 核心文件完整性..." -Foregrou
 $requiredFiles = @(
     "piv_archive_pack.py",
     "piv_archive_read.py",
+    "piv_make_preview_mp4.py",
     "piv_studio_server.py",
     "piv_studio_ui.html",
     "启动_PIV_Lossless_Studio.bat"
@@ -316,7 +317,7 @@ foreach ($f in $requiredFiles) {
     }
 }
 if ($missingFiles.Count -eq 0) {
-    Write-Ok "全部 5 个核心文件齐全"
+    Write-Ok "全部 6 个核心文件齐全"
 } else {
     Write-Err "缺少核心文件：$($missingFiles -join ', ')（请确保完整复制整个文件夹）"
     $allOk = $false
